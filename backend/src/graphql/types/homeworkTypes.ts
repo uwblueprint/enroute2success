@@ -29,5 +29,8 @@ export const homeworkTypeDefs = `#graphql
   extend type Query {
     "Staff only. Omit sent for all assignments, use false for drafts or true for published homework."
     sessionHomework(sessionId: UUID!, sent: Boolean): [Homework!]!
+
+    "Published homework for the active student in non-draft sessions, newest session first."
+    myHomework: [Homework!]!
   }
 `;

@@ -19,3 +19,15 @@ export async function listSessionHomework(
 
   return session?.homework ?? null;
 }
+
+export async function listStudentHomework(prisma: PrismaClient, studentId: number) {
+  return prisma.homework.findMany({
+    where: {
+      receiver: studentId,
+      sent_at: { not: null },
+      session: { status: { not: 'draft' } },
+    },
+    include: { files: true },
+    orderBy: { session: { start_datetime: 'desc' } },
+  });
+}

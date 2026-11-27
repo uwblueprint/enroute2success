@@ -1,6 +1,7 @@
 import { GraphQLError } from 'graphql';
-import type { File, Homework } from '../../../generated/client';
-import { listSessionHomework } from '../../services/homeworkService';
+import { Role, type File, type Homework } from '../../../generated/client';
+import { listSessionHomework, listStudentHomework } from '../../services/homeworkService';
+import { managesStudent } from '../../services/userService';
 import { requireRole, staffRoles } from '../../utils/auth';
 import type { GraphQLContext } from '../context';
 
@@ -8,6 +9,18 @@ type SessionHomeworkArgs = {
   sessionId: string;
   sent?: boolean | null;
 };
+
+async function requireManagedActiveStudentId(ctx: GraphQLContext): Promise<number> {
+  const { userId, activeStudentId } = requireRole(ctx.auth, [Role.STUDENT]);
+  if (activeStudentId === null) {
+    throw new GraphQLError('No active student selected', { extensions: { code: 'FORBIDDEN' } });
+  }
+  if (!(await managesStudent(ctx.prisma, userId, activeStudentId))) {
+    throw new GraphQLError('You do not manage this student', { extensions: { code: 'FORBIDDEN' } });
+  }
+
+  return activeStudentId;
+}
 
 export const homeworkResolvers = {
   Query: {
@@ -22,6 +35,11 @@ export const homeworkResolvers = {
       }
 
       return homework;
+    },
+
+    myHomework: async (_parent: unknown, _args: unknown, ctx: GraphQLContext) => {
+      const studentId = await requireManagedActiveStudentId(ctx);
+      return listStudentHomework(ctx.prisma, studentId);
     },
   },
 
