@@ -1,6 +1,10 @@
 import { GraphQLError } from 'graphql';
 import { Role, type File, type Homework } from '../../../generated/client';
-import { listSessionHomework, listStudentHomework } from '../../services/homeworkService';
+import {
+  getSessionWithStudentHomework,
+  listSessionHomework,
+  listStudentHomework,
+} from '../../services/homeworkService';
 import { managesStudent } from '../../services/userService';
 import { requireRole, staffRoles } from '../../utils/auth';
 import type { GraphQLContext } from '../context';
@@ -9,6 +13,12 @@ type SessionHomeworkArgs = {
   sessionId: string;
   sent?: boolean | null;
 };
+
+function sessionNotFound(sessionId: string): GraphQLError {
+  return new GraphQLError('Session not found', {
+    extensions: { code: 'NOT_FOUND', id: sessionId },
+  });
+}
 
 async function requireManagedActiveStudentId(ctx: GraphQLContext): Promise<number> {
   const { userId, activeStudentId } = requireRole(ctx.auth, [Role.STUDENT]);
@@ -29,9 +39,7 @@ export const homeworkResolvers = {
 
       const homework = await listSessionHomework(ctx.prisma, args.sessionId, args.sent);
       if (homework === null) {
-        throw new GraphQLError('Session not found', {
-          extensions: { code: 'NOT_FOUND', id: args.sessionId },
-        });
+        throw sessionNotFound(args.sessionId);
       }
 
       return homework;
@@ -40,6 +48,20 @@ export const homeworkResolvers = {
     myHomework: async (_parent: unknown, _args: unknown, ctx: GraphQLContext) => {
       const studentId = await requireManagedActiveStudentId(ctx);
       return listStudentHomework(ctx.prisma, studentId);
+    },
+
+    mySessionHomework: async (
+      _parent: unknown,
+      { sessionId }: { sessionId: string },
+      ctx: GraphQLContext
+    ) => {
+      const studentId = await requireManagedActiveStudentId(ctx);
+      const session = await getSessionWithStudentHomework(ctx.prisma, sessionId, studentId);
+      if (!session) {
+        throw sessionNotFound(sessionId);
+      }
+
+      return session.homework[0] ?? null;
     },
   },
 

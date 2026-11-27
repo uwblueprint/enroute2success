@@ -31,3 +31,19 @@ export async function listStudentHomework(prisma: PrismaClient, studentId: numbe
     orderBy: { session: { start_datetime: 'desc' } },
   });
 }
+
+export async function getSessionWithStudentHomework(
+  prisma: PrismaClient,
+  sessionId: string,
+  studentId: number
+) {
+  return prisma.session.findUnique({
+    where: { id: sessionId, status: { not: 'draft' } },
+    select: {
+      homework: {
+        where: { receiver: studentId, sent_at: { not: null } },
+        include: { files: true },
+      },
+    },
+  });
+}
