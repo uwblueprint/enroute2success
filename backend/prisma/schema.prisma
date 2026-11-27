@@ -52,6 +52,7 @@ model session {
 
   session_series   session_series?   @relation(fields: [session_series_id], references: [id])
   session_feedback SessionFeedback[]
+  homework         Homework[]
 
   @@index([start_datetime])
   @@map("session")
@@ -118,6 +119,7 @@ model Student {
 
   manager          User?             @relation(fields: [manager_id], references: [id], onDelete: SetNull)
   session_feedback SessionFeedback[]
+  homework         Homework[]
   fileRecipients   FileRecipient[]
 
   @@index([manager_id])
@@ -147,6 +149,7 @@ model StaffUsers {
 
   session_feedback_given   SessionFeedback[] @relation("SessionFeedbackGiver")
   session_feedback_updated SessionFeedback[] @relation("SessionFeedbackUpdater")
+  homework_given           Homework[]
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
@@ -250,6 +253,7 @@ model File {
   uploader                     User                        @relation(fields: [uploader_id], references: [id], onDelete: Restrict)
   recipients                   FileRecipient[]
   session_feedback_attachments SessionFeedbackAttachment[]
+  homework                     Homework[]                  @relation("HomeworkFiles")
 
   @@index([uploader_id])
   @@index([status, created_at])
@@ -268,4 +272,25 @@ model FileRecipient {
   @@id([file_id, student_id])
   @@index([student_id])
   @@map("file_recipients")
+}
+
+model Homework {
+  id         String    @id @default(uuid()) @db.Uuid
+  session_id String    @db.Uuid
+  receiver   Int
+  giver      String    @db.Uuid
+  content    String
+  links      String[]  @default([])
+  sent_at    DateTime? @db.Timestamp(6)
+  created_at DateTime  @default(now()) @db.Timestamp(6)
+  updated_at DateTime  @default(now()) @updatedAt @db.Timestamp(6)
+
+  session session    @relation(fields: [session_id], references: [id], onDelete: Restrict)
+  student Student    @relation(fields: [receiver], references: [membership_id])
+  author  StaffUsers @relation(fields: [giver], references: [id])
+  files   File[]     @relation("HomeworkFiles")
+
+  @@unique([session_id, receiver])
+  @@index([receiver])
+  @@map("homework")
 }
