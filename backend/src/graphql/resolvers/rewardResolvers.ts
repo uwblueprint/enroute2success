@@ -1,15 +1,21 @@
 import { GraphQLError } from 'graphql';
 import { Role } from '../../../generated/client';
-import type { Reward } from '../../../generated/client';
+import type { PointsTransaction, Reward, Student } from '../../../generated/client';
+import { StudentNotFoundError } from '../../services/sessionFeedbackService';
 import {
   createReward,
+  getStockRemaining,
+  InsufficientPointsError,
   listRewards,
+  OutOfStockError,
+  redeemReward,
+  RedemptionLimitReachedError,
   RewardImageNotFoundError,
   RewardNotFoundError,
   updateReward,
 } from '../../services/rewardService';
 import type { UpdateRewardInput } from '../../services/rewardService';
-import { allRoles, requireRole } from '../../utils/auth';
+import { allRoles, assertManagesStudent, requireRole } from '../../utils/auth';
 import {
   badUserInput,
   validateOptionalPositiveInt,
@@ -43,9 +49,30 @@ type UpdateRewardArgs = {
   };
 };
 
-function toRewardError(error: unknown, rewardId?: string): unknown {
+type RedeemRewardPayload = {
+  transaction: PointsTransaction;
+  student: Student;
+};
+
+function toRewardError(error: unknown, rewardId?: string, studentId?: number): unknown {
   if (error instanceof RewardNotFoundError) {
     return new GraphQLError(error.message, { extensions: { code: 'NOT_FOUND', id: rewardId } });
+  }
+
+  if (error instanceof StudentNotFoundError) {
+    return new GraphQLError(error.message, { extensions: { code: 'NOT_FOUND', id: studentId } });
+  }
+
+  if (error instanceof InsufficientPointsError) {
+    return new GraphQLError(error.message, { extensions: { code: 'INSUFFICIENT_POINTS' } });
+  }
+
+  if (error instanceof RedemptionLimitReachedError) {
+    return new GraphQLError(error.message, { extensions: { code: 'REDEMPTION_LIMIT_REACHED' } });
+  }
+
+  if (error instanceof OutOfStockError) {
+    return new GraphQLError(error.message, { extensions: { code: 'OUT_OF_STOCK' } });
   }
 
   if (error instanceof RewardImageNotFoundError) {
@@ -78,6 +105,29 @@ export const rewardResolvers = {
   },
 
   Mutation: {
+    redeemReward: async (
+      _parent: unknown,
+      args: { rewardId: string; studentId: number },
+      ctx: GraphQLContext
+    ): Promise<RedeemRewardPayload> => {
+      const caller = requireRole(ctx.auth, allRoles);
+      const studentId = validatePositiveInt(args.studentId, 'studentId');
+
+      if (caller.role === Role.STUDENT) {
+        await assertManagesStudent(ctx.prisma, caller.userId, studentId);
+      }
+
+      try {
+        const transaction = await redeemReward(ctx.prisma, args.rewardId, studentId, caller.userId);
+        const student = await ctx.prisma.student.findUniqueOrThrow({
+          where: { membership_id: studentId },
+        });
+        return { transaction, student };
+      } catch (error) {
+        throw toRewardError(error, args.rewardId, studentId);
+      }
+    },
+
     createReward: async (
       _parent: unknown,
       args: CreateRewardArgs,
@@ -155,6 +205,8 @@ export const rewardResolvers = {
     imageId: (reward: Reward) => reward.image_id,
     redemptionLimit: (reward: Reward) => reward.redemption_limit,
     stockLimit: (reward: Reward) => reward.stock_limit,
+    stockRemaining: (reward: Reward, _args: unknown, ctx: GraphQLContext) =>
+      getStockRemaining(ctx.prisma, reward),
     archivedAt: (reward: Reward) => reward.archived_at?.toISOString() ?? null,
     createdAt: (reward: Reward) => reward.created_at.toISOString(),
     updatedAt: (reward: Reward) => reward.updated_at.toISOString(),

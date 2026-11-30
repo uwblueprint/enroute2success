@@ -97,6 +97,9 @@ and spent. Students redeem instantly; staff hand over the item in person.
       download it yet: the files service only lets staff, the uploader, or a recipient's manager
       read a file. Reward images need to be readable by every signed-in user, and the files
       service's `isFileAttached` should count `rewards.image_id` so attached images can't be deleted.
+- [ ] **Per-student redemption count.** `Reward.stockRemaining` covers stock, but there's no field
+      for how many times a student has redeemed a reward, so the frontend can't grey out rewards
+      that hit their per-student limit before the student tries. `redeemReward` still enforces it.
 - [ ] **Admin reward screens.** Not designed yet. `createReward` / `updateReward` cover add, edit
       and archive.
 
