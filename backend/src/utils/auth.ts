@@ -1,5 +1,7 @@
 import { GraphQLError } from 'graphql';
 import { Role } from '../../generated/client';
+import type { PrismaClient } from '../../generated/client';
+import { managesStudent } from '../services/userService';
 
 export const staffRoles = [Role.ADMIN, Role.COACH, Role.VOLUNTEER] as const;
 
@@ -28,4 +30,16 @@ export function requireRole(
   }
 
   return caller;
+}
+
+export async function assertManagesStudent(
+  prisma: PrismaClient,
+  userId: string,
+  studentId: number
+): Promise<void> {
+  if (!(await managesStudent(prisma, userId, studentId))) {
+    throw new GraphQLError('You do not manage this student', {
+      extensions: { code: 'FORBIDDEN' },
+    });
+  }
 }

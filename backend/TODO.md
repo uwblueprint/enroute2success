@@ -43,7 +43,7 @@ attachments, ticks point criteria, then either **Save changes** (draft) or **Sen
 
 - [ ] **Session roster with attendance.** The page lists the session's students (sorted by last name,
       with previous/next navigation) with Present/Absent status and counts, plus a "Feedback not sent"
-      count. There is no enrollment or attendance table yet (see the `TODO`s in `sessionReportService`). Needs something like
+      count. There is no enrollment or attendance table yet (see the `TODO`s in `sessionFeedbackService`). Needs something like
       `sessionRoster(sessionId): [{ student, attendance, feedbackSentAt }]`. Depends on the Attendance
       flow design.
 - [ ] **`editableUntil` on `Session`.** Header shows "Editable until Nov 5". Expose the end of the
@@ -55,8 +55,8 @@ attachments, ticks point criteria, then either **Save changes** (draft) or **Sen
 - [ ] **Feedback attachments (files team).** Coaches attach uploaded files (e.g. a 112 MB `.mp4`) and
       web links to a student's feedback. `File` has no link to feedback/session, and there's no link
       attachment type. Needs a feedback ↔ attachment relation (file or URL) and to follow the
-      draft/sent visibility rules. Attachments should be saved through `saveSessionReport` so the
-      whole report still saves in one transaction.
+      draft/sent visibility rules. Attachments should be saved through `saveSessionFeedback` so the
+      message, points and attachment still save in one transaction.
 - [ ] **Student avatar.** Design shows a profile picture per student; `Student` has no image field.
       Low priority (placeholder works).
 
@@ -64,30 +64,28 @@ attachments, ticks point criteria, then either **Save changes** (draft) or **Sen
 
 Design: a list of the student's past sessions with attendance status and an "Unread updates" badge,
 and a detail page per session showing feedback, homework, attendance and points. Homework stays
-separate from session reports (its own reads and writes).
+separate from session feedback (its own reads and writes).
 
 - [ ] **Merge feedback and points reads.** _Deferred: revisit later._ The detail page always reads
       feedback and points together, and the reads check access differently: feedback reads take a
       `studentId` plus a "manages this student" check, while `myPoints` / `mySessionPoints` use the
       active student, so a parent can read any child's feedback but only the active child's points.
-      Proposed: replace `studentSessionFeedback` and `mySessionPoints` with
-      `sessionReport(sessionId, studentId): SessionReport`, and `sessionFeedback` and
-      `sessionPointsForSession` with `sessionReports(sessionId)` for staff, using one access rule
-      (`studentId` + manages check). Decide on `studentFeedback` / `myPoints` after seeing the
-      "Feedback & Homework" and "Points & Rewards" list pages.
+      Both now read the same `SessionFeedback` rows, so the points queries are close duplicates of the
+      feedback queries. Proposed: drop `sessionPointsForSession`, `studentSessionPoints`, `myPoints`
+      and `mySessionPoints`, and use the feedback queries' access rule (`studentId` + manages check).
 - [ ] **Session history list.** Needs the sessions a student registered for, which depends on the
       registration/attendance table (same blocker as the coach roster). Also needs the
       "Only show sessions attended" filter.
 - [ ] **Attendance states.** Present, Absent, Cancelled and "Attendance not recorded". Here
       "Cancelled" means the student cancelled their registration, which is different from
       `session_status: cancelled`.
-- [ ] **"Unread updates" badge.** Needs per-user read tracking (e.g. a `seen_at` per report), which
+- [ ] **"Unread updates" badge.** Needs per-user read tracking (e.g. a `seen_at` per feedback), which
       doesn't exist.
-- [ ] **Feedback author name.** The detail page shows "From [Coach name]", but `Feedback` only exposes
-      `giverId` and students can't look up staff. Add a `giver { firstName lastName }` field.
+- [ ] **Feedback author name.** The detail page shows "From [Coach name]", but `SessionFeedback` only
+      exposes `givenById` and students can't look up staff. Add a `givenBy { firstName lastName }` field.
 - [ ] **Session type.** The list shows a golf/chess/workshop icon, but `session_type` isn't exposed
       on `Session` and the enum has no workshop value.
-- [ ] **Homework.** Doesn't exist yet. Separate reads and writes from session reports.
+- [ ] **Homework.** Doesn't exist yet. Separate reads and writes from session feedback.
 - [ ] **Design copy bugs (tell the designer).** On the "Absent" screen the points card says "No
       points were awarded" but shows "Total 7 of 10 points", and the attendance text says "Staff
       marked Jordan as present."
@@ -109,12 +107,14 @@ separate from session reports (its own reads and writes).
       right away, and their students stay linked. Admins can't deactivate themselves or the last
       active admin.
 
-- [x] **Save and send feedback and points together.** `saveSessionReport` creates or updates a
-      student's feedback and points for a session in one transaction, and `sendSessionReport` sends
-      both. They replace `createFeedback`, `updateFeedback`, `sendFeedback`, `createSessionPoints` and
-      `updateSessionPoints`. Coaches can send with an empty message; students and parents don't see
-      empty feedback.
-- [x] **Draft vs. sent feedback and points.** `Feedback` and `SessionPoints` have a nullable `sent_at`
+- [x] **One table for feedback and points.** `feedback_log` and `session_points` are merged into
+      `session_feedback`: one row per student per session with the message, the point categories and
+      a single `sent_at`. `saveSessionFeedback` / `sendSessionFeedback` replace `saveSessionReport` /
+      `sendSessionReport`, and every read returns `SessionFeedback`, with points under `points`.
+- [x] **Save and send feedback and points together.** One save writes the message and points, and one
+      send sends both. Coaches can send with an empty message; the feedback queries hide empty
+      messages from students and parents.
+- [x] **Draft vs. sent feedback and points.** `SessionFeedback` has a nullable `sent_at`
       (exposed as `sentAt`). Students and parents only see sent rows, and only sent points count toward
       `Student.points`. Edits after sending are visible right away and keep the original `sent_at`.
 

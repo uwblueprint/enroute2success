@@ -2,7 +2,7 @@
 
 The dev seed (`src/scripts/seed.ts`) creates synthetic staff accounts, parent and student accounts,
 Student profiles, and development setup tokens for manual authentication checks. A full seed also
-adds fixtures for sessions, announcements, feedback, and session points.
+adds fixtures for sessions, announcements, and session feedback (messages and points).
 
 ## Run the seed
 
@@ -14,13 +14,13 @@ docker compose exec backend npm run prisma:migrate:deploy
 docker compose exec backend npm run db:seed -- --auth-only
 ```
 
-`--auth-only` preserves session points, existing student totals, feedback, sessions, session series,
-and announcements.
+`--auth-only` preserves session feedback, existing student totals, sessions, session series, and
+announcements.
 
 For calendar, announcement, feedback, or points checks, run a full seed. It replaces **all session
-points, feedback, sessions, session series, and announcements** in the local development database,
-including rows added during earlier manual checks. It subtracts the removed points rows' contributions
-from student totals and sets membership `900001` to **11 points** from the new fixtures.
+feedback, sessions, session series, and announcements** in the local development database, including
+rows added during earlier manual checks. It subtracts the removed rows' sent points from student
+totals and sets membership `900001` to **11 points** from the new fixtures.
 
 ```sh
 docker compose exec backend npm run db:seed
@@ -158,9 +158,9 @@ Existing Student profiles and their ownership are preserved. A conflicting accou
 or Student identity rolls back all auth changes before touching sessions. Ordinary seeds skip setup
 cases for emails that already have an account.
 
-After checking the auth fixture IDs, a full seed replaces session points, feedback, sessions,
-session series, and announcements in a separate transaction. It adjusts student totals and deletes
-session points and feedback before deleting sessions. A failure rolls back all changes in that
+After checking the auth fixture IDs, a full seed replaces session feedback, sessions, session series,
+and announcements in a separate transaction. It adjusts student totals and deletes session feedback
+before deleting sessions. A failure rolls back all changes in that
 transaction.
 
 If a password-changing test changes a fixture password, an ordinary rerun preserves it. Use
@@ -410,17 +410,17 @@ the local calendar date changes before your timing checks.
 | Future        | `10000000-0000-4000-8000-000000000004` | Tomorrow                     |
 | Today (empty) | `10000000-0000-4000-8000-000000000005` | Today; initially no feedback |
 
-| Feedback UUID                          | Student | Session | Original author | Sent       |
-| -------------------------------------- | ------- | ------- | --------------- | ---------- |
-| `20000000-0000-4000-8000-000000000001` | A       | Today   | Coach           | Yes        |
-| `20000000-0000-4000-8000-000000000002` | B       | Today   | Admin           | No (draft) |
-| `20000000-0000-4000-8000-000000000003` | A       | Day 7   | Coach           | Yes        |
-| `20000000-0000-4000-8000-000000000004` | A       | Day 8   | Admin           | Yes        |
-| `20000000-0000-4000-8000-000000000005` | A       | Future  | Admin           | Yes        |
+| Feedback UUID                          | Student | Session | Original author | Points | Sent       |
+| -------------------------------------- | ------- | ------- | --------------- | ------ | ---------- |
+| `20000000-0000-4000-8000-000000000001` | A       | Today   | Coach           | 7      | Yes        |
+| `20000000-0000-4000-8000-000000000002` | B       | Today   | Admin           | 3      | No (draft) |
+| `20000000-0000-4000-8000-000000000003` | A       | Day 7   | Coach           | 4      | Yes        |
+| `20000000-0000-4000-8000-000000000004` | A       | Day 8   | Admin           | 0      | Yes        |
+| `20000000-0000-4000-8000-000000000005` | A       | Future  | Admin           | 0      | Yes        |
 
-Every seeded entry initially has `updated_by = giver` and `updated_at = created_at`. Sent entries have
-`sent_at = created_at`. B's Today entry is an unsent draft: staff can see it, but the parent and student
-can't until the report is sent with `sendSessionReport`. The Today entry for
+Every seeded entry initially has `updated_by = given_by` and `updated_at = created_at`. Sent entries
+have `sent_at = created_at`. B's Today entry is an unsent draft: staff can see it, but the parent and
+student can't until it's sent with `sendSessionFeedback`. The Today entry for
 A has an earlier creation timestamp than B's entry, regardless of insertion ordering. Old and future
 entries are inserted directly by the seed to make both permitted and forbidden update cases available.
 
@@ -495,7 +495,7 @@ query StaffFeedback($sessionId: UUID!, $studentId: Int!) {
     id
     studentId
     sessionId
-    giverId
+    givenById
     updatedById
     text
     createdAt
@@ -552,18 +552,10 @@ makes `studentSessionFeedback` return `NOT_FOUND` for a student or parent, and `
 
 ## Session points fixtures
 
-A full seed adds two points rows for membership `900001`, managed by `parent.multi@e2s.test`. Each
-category is `0` or `1`. The rows reuse Today and Day 7 from the [feedback fixtures](#feedback-fixtures).
-
-| Student | Session | Points row UUID                        | Row total | Giver and updater | Sent       |
-| ------- | ------- | -------------------------------------- | --------- | ----------------- | ---------- |
-| A       | Today   | `30000000-0000-4000-8000-000000000001` | 7         | Coach             | Yes        |
-| A       | Day 7   | `30000000-0000-4000-8000-000000000002` | 4         | Admin             | Yes        |
-| B       | Today   | `30000000-0000-4000-8000-000000000003` | 3         | Admin             | No (draft) |
-
-Only sent rows count toward a profile's total, so the full seed gives `900001` a total of 11 and
-`900002` stays at 0. B's draft row pairs with B's draft Today feedback to make an unsent report.
-Other students keep any points that came from outside the removed rows. A fresh auth-only seed gives
+Points live on the same rows as the [feedback fixtures](#feedback-fixtures), in the Points column.
+Each category is `0` or `1`. Only sent rows count toward a profile's total, so the full seed gives
+`900001` a total of 11 (Today 7 + Day 7 4) and `900002` stays at 0 until B's draft is sent. Other
+students keep any points that came from outside the removed rows. A fresh auth-only seed gives
 `900001` the default of 0.
 
 ## Manual session points checks
@@ -581,22 +573,30 @@ query StaffPoints($sessionId: UUID!, $studentId: Int!) {
   sessionPointsForSession(sessionId: $sessionId) {
     id
     studentId
-    total
+    points {
+      total
+    }
   }
   studentSessionPoints(sessionId: $sessionId, studentId: $studentId) {
     id
-    total
+    points {
+      total
+    }
   }
 }
 
 query StudentPoints($sessionId: UUID!) {
   myPoints {
     sessionId
-    total
+    points {
+      total
+    }
   }
   mySessionPoints(sessionId: $sessionId) {
     id
-    total
+    points {
+      total
+    }
   }
 }
 ```
@@ -605,7 +605,8 @@ query StudentPoints($sessionId: UUID!) {
   detail shows A's row. An existing session with no
   rows gives `[]` for the list, and an existing student/session pair with no row gives `null` for the
   detail. Query the detail by itself with an unused session UUID or membership ID to get `NOT_FOUND`.
-- For active student `900001`, `myPoints` returns Today (7) before Day 7 (4). After selecting
+- For active student `900001`, `myPoints` returns Future (0), Today (7), Day 7 (4), then Day 8 (0).
+  Unlike `studentFeedback`, it also returns sent rows with an empty message. After selecting
   `900002`, the list is empty and both session details are `null`. A multi-parent token with no
   active student gets `FORBIDDEN`. An unused session UUID gives `NOT_FOUND` for `mySessionPoints`;
   a malformed UUID variable gives `BAD_USER_INPUT`.
@@ -618,42 +619,32 @@ Coaches save and send a student's feedback and points together. Run the read che
 since these mutations change the fixtures.
 
 ```graphql
-mutation SaveReport($input: SaveSessionReportInput!) {
-  saveSessionReport(input: $input) {
+mutation SaveFeedback($input: SaveSessionFeedbackInput!) {
+  saveSessionFeedback(input: $input) {
+    id
+    text
     sentAt
-    feedback {
-      id
-      text
-      sentAt
-      updatedById
-    }
+    givenById
+    updatedById
     points {
-      id
+      teamwork
       total
-      sentAt
-      givenById
-      updatedById
     }
   }
 }
 
-mutation SendReport($sessionId: UUID!, $studentId: Int!) {
-  sendSessionReport(sessionId: $sessionId, studentId: $studentId) {
+mutation SendFeedback($sessionId: UUID!, $studentId: Int!) {
+  sendSessionFeedback(sessionId: $sessionId, studentId: $studentId) {
+    id
     sentAt
-    feedback {
-      id
-      sentAt
-    }
     points {
-      id
       total
-      sentAt
     }
   }
 }
 ```
 
-As coach, run `SaveReport` for A in the empty Today session:
+As coach, run `SaveFeedback` for A in the empty Today session:
 
 ```json
 {
@@ -677,38 +668,36 @@ As coach, run `SaveReport` for A in the empty Today session:
 }
 ```
 
-1. Expect feedback with text `Local report check` and a 2-point row, both with `sentAt: null` and
-   the coach as giver and updater. `allStudents { membershipId points }` still shows 11 for A, and
+1. Expect text `Local report check`, a total of 2, `sentAt: null`, and the coach as giver and
+   updater. `allStudents { membershipId points }` still shows 11 for A, and
    A's parent doesn't see the session in `studentFeedback` or `myPoints`.
-2. As volunteer, save again with `text` set to `""` and teamwork set to `1`. Expect the same
-   feedback and points IDs, empty text, a total of 3, and the volunteer as updater.
-3. Run `SendReport` for the same session and student. The report, feedback, and points get the same
-   `sentAt`, and A's total rises to 14. The parent now sees the points in `myPoints`, but not the
+2. As volunteer, save again with `text` set to `""` and teamwork set to `1`. Expect the same ID,
+   empty text, a total of 3, and the volunteer as updater.
+3. Run `SendFeedback` for the same session and student. It gets a `sentAt`, and A's total rises to 14. The parent now sees the points in `myPoints`, but not the
    feedback, since its message is empty.
 4. Save again with text `Edited after sending` and teamwork `0`. `sentAt` doesn't change, A's total
    drops to 13 right away, and the parent sees the new text without another send. Sending again
    returns the original `sentAt` and leaves the total at 13.
-5. Send B's seeded draft (Today, `900002`). Its feedback and 3-point row both get `sentAt`, and B's
-   total goes from 0 to 3.
+5. Send B's seeded draft (Today, `900002`). It gets a `sentAt`, and B's total goes from 0 to 3.
 
 Check `errors[].extensions.code` for failures:
 
-| Request                                                    | Expected result                 |
-| ---------------------------------------------------------- | ------------------------------- |
-| Either mutation without Authorization                      | `UNAUTHENTICATED`               |
-| Either mutation with a STUDENT token                       | `FORBIDDEN`                     |
-| `sendSessionReport` with nothing saved, such as B in Day 7 | `NOT_FOUND`                     |
-| Absent session UUID or membership ID                       | `NOT_FOUND`                     |
-| A point category set to `2`                                | `BAD_USER_INPUT`, that category |
-| `text` longer than 5,000 characters                        | `BAD_USER_INPUT`, field `text`  |
-| Coach or volunteer saves or sends for Today or Day 7       | Success                         |
-| Coach or volunteer saves or sends for Day 8 or Future      | `FORBIDDEN`                     |
-| Coach or volunteer sends A's already-sent Day 8 report     | Returned unchanged              |
-| Admin saves or sends for Day 8 or Future                   | Success                         |
+| Request                                                   | Expected result                 |
+| --------------------------------------------------------- | ------------------------------- |
+| Either mutation without Authorization                     | `UNAUTHENTICATED`               |
+| Either mutation with a STUDENT token                      | `FORBIDDEN`                     |
+| `sendSessionFeedback` with nothing saved, e.g. B in Day 7 | `NOT_FOUND`                     |
+| Absent session UUID or membership ID                      | `NOT_FOUND`                     |
+| A point category set to `2`                               | `BAD_USER_INPUT`, that category |
+| `text` longer than 5,000 characters                       | `BAD_USER_INPUT`, field `text`  |
+| Coach or volunteer saves or sends for Today or Day 7      | Success                         |
+| Coach or volunteer saves or sends for Day 8 or Future     | `FORBIDDEN`                     |
+| Coach or volunteer sends A's already-sent Day 8 feedback  | Returned unchanged              |
+| Admin saves or sends for Day 8 or Future                  | Success                         |
 
 Enrollment and staff-to-session assignment are still TODOs, so any existing student and session pair
 is accepted, subject to staff authorization and timing rules.
 
 Run `--auth-only` and `--auth-only --reset-auth` and confirm the points and totals for the seeded
-profiles persist. Run the full seed twice and confirm both runs restore the three baseline rows, the
+profiles persist. Run the full seed twice and confirm both runs restore the five baseline rows, the
 11-point total for `900001`, and 0 for `900002`.

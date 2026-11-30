@@ -3,17 +3,13 @@ import { UUIDResolver } from 'graphql-scalars';
 import type { GraphQLContext } from './context';
 import { adminResolvers } from './resolvers/adminResolvers';
 import { announcementResolvers } from './resolvers/announcementResolvers';
-import { feedbackResolvers } from './resolvers/feedbackResolvers';
-import { sessionPointsResolvers } from './resolvers/sessionPointsResolvers';
-import { sessionReportResolvers } from './resolvers/sessionReportResolvers';
+import { sessionFeedbackResolvers } from './resolvers/sessionFeedbackResolvers';
 import { sessionResolvers } from './resolvers/sessionResolvers';
 import { userResolvers } from './resolvers/userResolvers';
 import { adminTypeDefs } from './types/adminTypes';
 import { announcementTypeDefs } from './types/announcementTypes';
-import { feedbackTypeDefs } from './types/feedbackTypes';
 import { fileTypeDefs } from './types/fileTypes';
-import { sessionPointsTypeDefs } from './types/sessionPointsTypes';
-import { sessionReportTypeDefs } from './types/sessionReportTypes';
+import { sessionFeedbackTypeDefs } from './types/sessionFeedbackTypes';
 import { sessionTypeDefs } from './types/sessionTypes';
 import { userTypeDefs } from './types/userTypes';
 
@@ -63,10 +59,8 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     userTypeDefs,
     sessionTypeDefs,
     announcementTypeDefs,
-    feedbackTypeDefs,
     fileTypeDefs,
-    sessionPointsTypeDefs,
-    sessionReportTypeDefs,
+    sessionFeedbackTypeDefs,
     adminTypeDefs,
   ],
   resolvers: [
@@ -74,9 +68,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     userResolvers,
     sessionResolvers,
     announcementResolvers,
-    feedbackResolvers,
-    sessionPointsResolvers,
-    sessionReportResolvers,
+    sessionFeedbackResolvers,
     adminResolvers,
   ],
 });

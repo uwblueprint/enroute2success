@@ -16,7 +16,7 @@
  *
  * Feedback fixtures attach to the multi-parent account's students (900001, 900002),
  * which the auth fixtures create.
- * A full seed replaces session points, feedback, sessions, series, and announcements in one transaction.
+ * A full seed replaces session feedback, sessions, series, and announcements in one transaction.
  * Fixture coverage (maps to the testing checklist):
  *  - Sessions with AND without `max_attendees`.
  *  - One `draft` and one `cancelled` session.
@@ -24,10 +24,11 @@
  *  - One near midnight on the LAST day of a month (timezone edge case).
  *  - One in a PAST month.
  *  - One belonging to a `session_series`, and one one-off (null series).
- *  - Feedback for the multi-parent account's two students (900001, 900002), with
+ *  - Session feedback for the multi-parent account's two students (900001, 900002), with
  *    different staff authors.
  *  - Sessions today, 7 days ago, 8 days ago, tomorrow, and an empty session.
- *  - Points for student 900001 in Today and Day 7, using 0 or 1 per category.
+ *  - Points for 900001 in Today and Day 7, and for 900002's unsent Today draft, using 0 or 1 per
+ *    category.
  *
  * Announcements: wipes existing announcements and inserts one fixture per
  * query bucket (live, upcoming, expired, soft-deleted), created by the seeded
@@ -36,7 +37,7 @@
 import 'dotenv/config';
 import { Role } from '../../generated/client';
 import type { Prisma, session_status, session_type } from '../../generated/client';
-import { sumSessionPoints } from '../services/sessionPointsService';
+import { sumSessionPoints } from '../services/sessionFeedbackService';
 import {
   ORG_TIMEZONE,
   zonedWallTimeToUtc,
@@ -71,7 +72,6 @@ const FEEDBACK_SESSION_IDS = {
   empty: '10000000-0000-4000-8000-000000000005',
 };
 const POINTS_STUDENT_ID = 900001;
-const DRAFT_POINTS_STUDENT_ID = 900002;
 
 const accounts = [
   {
@@ -650,7 +650,7 @@ async function seedAnnouncements(tx: Prisma.TransactionClient): Promise<void> {
   );
 }
 
-async function seedFeedback(tx: Prisma.TransactionClient): Promise<void> {
+async function seedFeedback(tx: Prisma.TransactionClient): Promise<number> {
   const sessionIds = FEEDBACK_SESSION_IDS;
   const now = new Date();
   const [year, month, day] = currentLocalDate(ORG_TIMEZONE, now).split('-').map(Number);
@@ -675,50 +675,67 @@ async function seedFeedback(tx: Prisma.TransactionClient): Promise<void> {
   });
 
   const DRAFT_FEEDBACK_ID = '20000000-0000-4000-8000-000000000002';
-  const feedbackFixtures = [
+  const feedbackFixtures: Omit<
+    Prisma.SessionFeedbackCreateManyInput,
+    'updated_by' | 'sent_at' | 'created_at' | 'updated_at'
+  >[] = [
     {
       id: '20000000-0000-4000-8000-000000000001',
-      receiver: 900001,
+      membership_id: POINTS_STUDENT_ID,
       session_id: sessionIds.today,
-      giver: COACH_ID,
+      given_by: COACH_ID,
       text: 'Great focus today! You stayed patient through every drill and asked thoughtful questions. Keep practicing your grip at home.',
+      attendance: 1,
+      punctuality: 1,
+      teamwork: 1,
+      focus: 1,
+      respect: 1,
+      sportsmanship: 1,
+      attended_workshop: 1,
     },
     {
-      id: '20000000-0000-4000-8000-000000000002',
-      receiver: 900002,
+      id: DRAFT_FEEDBACK_ID,
+      membership_id: 900002,
       session_id: sessionIds.today,
-      giver: ADMIN_ID,
+      given_by: ADMIN_ID,
       text: 'Wonderful teamwork today. You encouraged your partner and showed real improvement in your follow-through.',
+      attendance: 1,
+      punctuality: 1,
+      teamwork: 1,
     },
     {
       id: '20000000-0000-4000-8000-000000000003',
-      receiver: 900001,
+      membership_id: POINTS_STUDENT_ID,
       session_id: sessionIds.day7,
-      giver: COACH_ID,
+      given_by: COACH_ID,
       text: 'Nice progress this week. Your swing is smoother, and you were quick to help set up and put away equipment.',
+      attendance: 1,
+      discipline: 1,
+      extra_recognition: 1,
+      won_tournament: 1,
     },
     {
       id: '20000000-0000-4000-8000-000000000004',
-      receiver: 900001,
+      membership_id: POINTS_STUDENT_ID,
       session_id: sessionIds.day8,
-      giver: ADMIN_ID,
+      given_by: ADMIN_ID,
       text: 'Good effort in a tough session. Try to take a breath before each shot, and remember that mistakes are part of learning.',
     },
     {
       id: '20000000-0000-4000-8000-000000000005',
-      receiver: 900001,
+      membership_id: POINTS_STUDENT_ID,
       session_id: sessionIds.future,
-      giver: ADMIN_ID,
+      given_by: ADMIN_ID,
       text: 'Looking forward to seeing you again! Next time we will work on pacing and building on the skills you have developed so far.',
     },
   ];
 
-  await tx.feedback.createMany({
+  const rows = await tx.sessionFeedback.createManyAndReturn({
     data: feedbackFixtures.map((feedback, index) => {
       const createdAt = new Date(now.getTime() - (feedbackFixtures.length - index) * 60_000);
       return {
         ...feedback,
-        updated_by: feedback.giver,
+        updated_by: feedback.given_by,
         // Leave one entry as an unsent draft so draft visibility can be checked.
         sent_at: feedback.id === DRAFT_FEEDBACK_ID ? null : createdAt,
         created_at: createdAt,
@@ -726,15 +743,24 @@ async function seedFeedback(tx: Prisma.TransactionClient): Promise<void> {
       };
     }),
   });
+
+  const points = rows
+    .filter((row) => row.membership_id === POINTS_STUDENT_ID && row.sent_at)
+    .reduce((total, row) => total + sumSessionPoints(row), 0);
+  await tx.student.update({
+    where: { membership_id: POINTS_STUDENT_ID },
+    data: { points },
+  });
+  return points;
 }
 
-async function clearSessionPoints(tx: Prisma.TransactionClient): Promise<void> {
-  // Block points mutations while accounting for the rows this transaction removes.
-  await tx.$executeRaw`LOCK TABLE "session_points" IN EXCLUSIVE MODE`;
+async function clearSessionFeedback(tx: Prisma.TransactionClient): Promise<void> {
+  // Block feedback mutations while accounting for the rows this transaction removes.
+  await tx.$executeRaw`LOCK TABLE "session_feedback" IN EXCLUSIVE MODE`;
 
   // Draft rows never counted toward Student.points, so only sent rows are subtracted.
   const contributions = new Map<number, number>();
-  for (const row of await tx.sessionPoints.findMany({ where: { sent_at: { not: null } } })) {
+  for (const row of await tx.sessionFeedback.findMany({ where: { sent_at: { not: null } } })) {
     const contribution = (contributions.get(row.membership_id) ?? 0) + sumSessionPoints(row);
     contributions.set(row.membership_id, contribution);
   }
@@ -748,65 +774,7 @@ async function clearSessionPoints(tx: Prisma.TransactionClient): Promise<void> {
     }
   }
 
-  await tx.sessionPoints.deleteMany({});
-}
-
-async function seedSessionPoints(tx: Prisma.TransactionClient) {
-  const sentAt = new Date();
-  const rows = await tx.sessionPoints.createManyAndReturn({
-    data: [
-      {
-        id: '30000000-0000-4000-8000-000000000001',
-        session_id: FEEDBACK_SESSION_IDS.today,
-        membership_id: POINTS_STUDENT_ID,
-        given_by: COACH_ID,
-        updated_by: COACH_ID,
-        sent_at: sentAt,
-        attendance: 1,
-        punctuality: 1,
-        teamwork: 1,
-        focus: 1,
-        discipline: 0,
-        respect: 1,
-        sportsmanship: 1,
-        extra_recognition: 0,
-        attended_workshop: 1,
-        won_tournament: 0,
-      },
-      {
-        id: '30000000-0000-4000-8000-000000000002',
-        session_id: FEEDBACK_SESSION_IDS.day7,
-        membership_id: POINTS_STUDENT_ID,
-        given_by: ADMIN_ID,
-        updated_by: ADMIN_ID,
-        sent_at: sentAt,
-        attendance: 1,
-        discipline: 1,
-        extra_recognition: 1,
-        won_tournament: 1,
-      },
-      {
-        // Pairs with B's draft Today feedback so there's an unsent report to send.
-        id: '30000000-0000-4000-8000-000000000003',
-        session_id: FEEDBACK_SESSION_IDS.today,
-        membership_id: DRAFT_POINTS_STUDENT_ID,
-        given_by: ADMIN_ID,
-        updated_by: ADMIN_ID,
-        attendance: 1,
-        punctuality: 1,
-        teamwork: 1,
-      },
-    ],
-  });
-
-  const points = rows
-    .filter((row) => row.membership_id === POINTS_STUDENT_ID)
-    .reduce((total, row) => total + sumSessionPoints(row), 0);
-  await tx.student.update({
-    where: { membership_id: POINTS_STUDENT_ID },
-    data: { points },
-  });
-  return { rowCount: rows.length, points };
+  await tx.sessionFeedback.deleteMany({});
 }
 
 async function main(): Promise<void> {
@@ -824,26 +792,21 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { rowCount, points } = await prisma.$transaction(
+  const points = await prisma.$transaction(
     async (tx) => {
-      await clearSessionPoints(tx);
-      // Feedback and points must be removed before sessions because their FKs use Restrict.
-      await tx.feedback.deleteMany({});
+      // Feedback must be removed before sessions because its session FK uses Restrict.
+      await clearSessionFeedback(tx);
       await tx.session.deleteMany({});
       await tx.session_series.deleteMany({});
       await seedSessions(tx);
-      await seedFeedback(tx);
-      const sessionPoints = await seedSessionPoints(tx);
+      const points = await seedFeedback(tx);
       await seedAnnouncements(tx);
-      return sessionPoints;
+      return points;
     },
     { isolationLevel: 'ReadCommitted', timeout: 15_000 }
   );
   console.log(
-    '✅ Feedback fixtures ready: multi-parent students 900001/900002, 5 sessions, and 5 feedback entries (1 unsent draft).'
-  );
-  console.log(
-    `✅ Session points fixtures ready: ${rowCount} rows (1 unsent draft for ${DRAFT_POINTS_STUDENT_ID}), and ${points} points for ${POINTS_STUDENT_ID}.`
+    `✅ Session feedback fixtures ready: multi-parent students 900001/900002, 5 sessions, 5 feedback entries (1 unsent draft), and ${points} points for ${POINTS_STUDENT_ID}.`
   );
 }
 
