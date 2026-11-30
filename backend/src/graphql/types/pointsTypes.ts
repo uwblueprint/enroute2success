@@ -19,4 +19,15 @@ export const pointsTypeDefs = `#graphql
     "ISO 8601"
     createdAt: String!
   }
+
+  type AdjustStudentPointsPayload {
+    transaction: PointsTransaction!
+    "The student, with their new balance in points."
+    student: Student!
+  }
+
+  extend type Mutation {
+    "Add points to a student (positive amount) or take them away (negative), with an optional note of at most 500 characters. The balance can go below 0. Admins and coaches only."
+    adjustStudentPoints(studentId: Int!, amount: Int!, note: String): AdjustStudentPointsPayload!
+  }
 `;
