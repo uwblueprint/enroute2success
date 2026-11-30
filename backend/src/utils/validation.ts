@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import type { SessionPointsInput } from '../services/sessionFeedbackService';
 import type { StudentInput } from '../services/userService';
 import { currentLocalDate, isValidLocalDate } from './datetime';
 
@@ -11,6 +12,7 @@ const PASSWORD_MAX_LENGTH = 128;
 const PHONE_MIN_LENGTH = 7;
 const PHONE_MAX_LENGTH = 20;
 const EARLIEST_BIRTH_DATE = '1900-01-01';
+const FEEDBACK_TEXT_MAX_LENGTH = 5000;
 
 export function badUserInput(message: string, field: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT', field } });
@@ -160,4 +162,17 @@ export function validateStudentInput(input: StudentInput): StudentInput {
 
 export function validatePersonName(value: string, field: string): string {
   return validateText(value, field, NAME_MAX_LENGTH);
+}
+
+// Feedback text can be empty, e.g. when a coach only awards points.
+export function validateFeedbackText(value: string): string {
+  return validateOptionalText(value, 'text', FEEDBACK_TEXT_MAX_LENGTH) ?? '';
+}
+
+export function validateSessionPoints(points: SessionPointsInput): void {
+  for (const [field, score] of Object.entries(points)) {
+    if (!Number.isInteger(score) || score < 0 || score > 1) {
+      throw badUserInput(`${field} must be an integer from 0 to 1`, field);
+    }
+  }
 }
