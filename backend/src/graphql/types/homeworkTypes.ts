@@ -36,4 +36,12 @@ export const homeworkTypeDefs = `#graphql
     "Parent/Student only. Published homework for the active student, or null. Draft or missing sessions return NOT_FOUND."
     mySessionHomework(sessionId: UUID!): Homework
   }
+
+  extend type Mutation {
+    "Staff only. Save assignments as drafts or edit previously published homework in place."
+    saveHomework(sessionId: UUID!, assignments: [HomeworkAssignmentInput!]!): [Homework!]!
+
+    "Staff only. Edit one assignment while preserving its publication status."
+    updateHomework(id: UUID!, input: UpdateHomeworkInput!): Homework!
+  }
 `;
