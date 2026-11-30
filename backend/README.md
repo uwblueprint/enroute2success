@@ -913,3 +913,36 @@ mutation Redeem($rewardId: UUID!, $studentId: Int!) {
 
 Redemptions for one student run one at a time, and so do redemptions of one reward, so parallel
 requests can't overspend a balance or oversell stock.
+
+### Points adjustment checks
+
+Admins and coaches can add or take away points with an optional note. A full seed removes all
+adjustments and reverses them in student totals.
+
+```graphql
+mutation Adjust($studentId: Int!, $amount: Int!, $note: String) {
+  adjustStudentPoints(studentId: $studentId, amount: $amount, note: $note) {
+    transaction {
+      kind
+      amount
+      note
+      createdById
+    }
+    student {
+      points
+    }
+  }
+}
+```
+
+1. As coach, add 5 to A (`900001`) with note `"  Helped clean up  "`. Expect an `ADJUSTMENT` of 5
+   with the trimmed note, created by the coach, and A's points go from 11 to 16.
+2. As admin, take away 20. A's balance goes to -4: adjustments can make it negative.
+3. A whitespace-only note is stored as null.
+
+| Request                           | Expected result                  |
+| --------------------------------- | -------------------------------- |
+| Volunteer or student token        | `FORBIDDEN`                      |
+| `amount` of 0                     | `BAD_USER_INPUT`, field `amount` |
+| `note` longer than 500 characters | `BAD_USER_INPUT`, field `note`   |
+| Unknown membership ID             | `NOT_FOUND`                      |
