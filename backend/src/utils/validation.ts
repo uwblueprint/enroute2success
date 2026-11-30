@@ -16,6 +16,8 @@ const EARLIEST_BIRTH_DATE = '1900-01-01';
 const CONTENT_MAX_LENGTH = 5000;
 const LINK_MAX_LENGTH = 2048;
 const LINKS_MAX_COUNT = 10;
+const REWARD_TITLE_MAX_LENGTH = 100;
+const REWARD_DESCRIPTION_MAX_LENGTH = 1000;
 
 export function badUserInput(message: string, field: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT', field } });
@@ -113,6 +115,10 @@ export function validatePositiveInt(value: number, field: string): number {
   }
 
   return value;
+}
+
+export function validateOptionalPositiveInt(value: number | null, field: string): number | null {
+  return value === null ? null : validatePositiveInt(value, field);
 }
 
 export function validateCalendarDay(value: string, field: string): string {
@@ -231,4 +237,12 @@ export function validateHomeworkAssignments(
     }
     return { ...validateHomeworkInput(group), studentIds: group.studentIds };
   });
+}
+
+export function validateRewardTitle(value: string): string {
+  return validateText(value, 'title', REWARD_TITLE_MAX_LENGTH);
+}
+
+export function validateRewardDescription(value: string | null): string | null {
+  return validateOptionalText(value, 'description', REWARD_DESCRIPTION_MAX_LENGTH);
 }

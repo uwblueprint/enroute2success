@@ -2,7 +2,7 @@
 
 The dev seed (`src/scripts/seed.ts`) creates synthetic staff accounts, parent and student accounts,
 Student profiles, and development setup tokens for manual authentication checks. A full seed also
-adds fixtures for sessions, announcements, session feedback (messages and points), homework, and file metadata.
+adds fixtures for sessions, announcements, session feedback (messages and points), homework, rewards, and file metadata.
 
 ## Run the seed
 
@@ -15,10 +15,10 @@ docker compose exec backend npm run db:seed -- --auth-only
 ```
 
 `--auth-only` preserves homework, files and their grants, session feedback, existing student totals,
-sessions, session series, and announcements.
+sessions, session series, announcements, and rewards.
 
-For homework, calendar, announcement, feedback, or points checks, run a full seed. It replaces **all
-homework, session feedback, sessions, session series, and announcements** in the local development
+For homework, calendar, announcement, feedback, points, or reward checks, run a full seed. It replaces **all
+homework, session feedback, sessions, session series, announcements, and rewards** in the local development
 database, including rows added during earlier manual checks. It subtracts points from the removed
 sent feedback and sets membership `900001` to **11 points** from the new fixtures.
 
@@ -813,3 +813,62 @@ To verify a reseed, record the independent Handbook grant's `created_at`. Run `-
 and confirm the edited homework and grants persist. Run the full seed twice. Each run restores
 the four baseline assignments and their attachments, clears grants that came only from removed
 homework, and preserves the original timestamp on the independent grant.
+
+## Reward fixtures and checks
+
+A full seed replaces all rewards with these fixtures:
+
+| Reward UUID                            | Title               | Cost | Limits            |
+| -------------------------------------- | ------------------- | ---- | ----------------- |
+| `40000000-0000-4000-8000-000000000002` | Sticker pack        | 5    | None              |
+| `40000000-0000-4000-8000-000000000001` | E2S water bottle    | 10   | 1 per student     |
+| `40000000-0000-4000-8000-000000000003` | E2S hoodie          | 60   | 2 in stock        |
+| `40000000-0000-4000-8000-000000000004` | Private golf lesson | 120  | None              |
+| `40000000-0000-4000-8000-000000000005` | Retired reward      | 15   | Archived (hidden) |
+
+```graphql
+query Rewards($includeArchived: Boolean) {
+  rewards(includeArchived: $includeArchived) {
+    id
+    title
+    description
+    cost
+    imageId
+    redemptionLimit
+    stockLimit
+    archivedAt
+  }
+}
+
+mutation CreateReward($input: CreateRewardInput!) {
+  createReward(input: $input) {
+    id
+    title
+    cost
+  }
+}
+
+mutation UpdateReward($id: UUID!, $input: UpdateRewardInput!) {
+  updateReward(id: $id, input: $input) {
+    title
+    cost
+    stockLimit
+    archivedAt
+  }
+}
+```
+
+- Any signed-in user sees the four active rewards, cheapest first. With an admin token,
+  `includeArchived: true` adds the retired reward; any other role gets `FORBIDDEN`.
+- As admin, create a reward with title `"  Golf cap  "`, cost 25 and `stockLimit` 3. The title is
+  trimmed, and an all-whitespace `description` is stored as null.
+- `updateReward` changes only the fields you send. Sending `stockLimit: null` clears it, and
+  `archived: true` hides the reward from students. Archiving again keeps the original `archivedAt`.
+
+| Request                                                | Expected result                   |
+| ------------------------------------------------------ | --------------------------------- |
+| `createReward` or `updateReward` as coach or student   | `FORBIDDEN`                       |
+| `cost`, `redemptionLimit` or `stockLimit` of 0 or less | `BAD_USER_INPUT`, that field      |
+| Empty `title`, or `title: null` in `updateReward`      | `BAD_USER_INPUT`, field `title`   |
+| `imageId` for a missing file or one still uploading    | `BAD_USER_INPUT`, field `imageId` |
+| `updateReward` with an unknown ID                      | `NOT_FOUND`                       |

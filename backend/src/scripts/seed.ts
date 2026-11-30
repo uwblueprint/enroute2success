@@ -30,6 +30,9 @@
  *  - Points for 900001 in Today and Day 7, and for 900002's unsent Today draft, using 0 or 1 per
  *    category.
  *
+ * Rewards: replaced on a full seed with five rewards (one archived, one with a per-student limit,
+ * one with a stock limit).
+ *
  * Announcements: wipes existing announcements and inserts one fixture per
  * query bucket (live, upcoming, expired, soft-deleted), created by the seeded
  * admin account.
@@ -74,6 +77,13 @@ const FEEDBACK_SESSION_IDS = {
 };
 const POINTS_STUDENT_ID = 900001;
 const DRAFT_SESSION_ID = '10000000-0000-4000-8000-000000000006';
+const REWARD_IDS = {
+  waterBottle: '40000000-0000-4000-8000-000000000001',
+  stickers: '40000000-0000-4000-8000-000000000002',
+  hoodie: '40000000-0000-4000-8000-000000000003',
+  lesson: '40000000-0000-4000-8000-000000000004',
+  retired: '40000000-0000-4000-8000-000000000005',
+};
 
 const accounts = [
   {
@@ -586,6 +596,35 @@ function localDateOffset(deltaDays: number): string {
  * Dates follow the service's rules: start_date is 12:00 AM and end_date is
  * 11:59 PM org time on their calendar day.
  */
+async function seedRewards(tx: Prisma.TransactionClient): Promise<number> {
+  const { count } = await tx.reward.createMany({
+    data: [
+      { id: REWARD_IDS.stickers, title: 'Sticker pack', cost: 5 },
+      {
+        id: REWARD_IDS.waterBottle,
+        title: 'E2S water bottle',
+        description: 'Reusable 500 mL bottle with the EnRoute2Success logo.',
+        cost: 10,
+        redemption_limit: 1,
+      },
+      { id: REWARD_IDS.hoodie, title: 'E2S hoodie', cost: 60, stock_limit: 2 },
+      {
+        id: REWARD_IDS.lesson,
+        title: 'Private golf lesson',
+        description: 'A 30-minute one-on-one lesson with a coach.',
+        cost: 120,
+      },
+      {
+        id: REWARD_IDS.retired,
+        title: 'Retired reward',
+        cost: 15,
+        archived_at: new Date(),
+      },
+    ],
+  });
+  return count;
+}
+
 async function seedAnnouncements(tx: Prisma.TransactionClient): Promise<void> {
   console.log(`🌱 Seeding announcements for local timezone ${ORG_TIMEZONE}.`);
 
@@ -895,7 +934,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const points = await prisma.$transaction(
+  const { points, rewardCount } = await prisma.$transaction(
     async (tx) => {
       // Homework writers lock the session first. Keep them out during reset and grant cleanup.
       await tx.$executeRaw`LOCK TABLE "session" IN EXCLUSIVE MODE`;
@@ -903,11 +942,13 @@ async function main(): Promise<void> {
       await clearSessionFeedback(tx);
       await tx.session.deleteMany({});
       await tx.session_series.deleteMany({});
+      await tx.reward.deleteMany({});
       await seedSessions(tx);
       const points = await seedFeedback(tx);
       await seedHomework(tx);
       await seedAnnouncements(tx);
-      return points;
+      const rewardCount = await seedRewards(tx);
+      return { points, rewardCount };
     },
     { isolationLevel: 'ReadCommitted', timeout: 15_000 }
   );
@@ -917,6 +958,7 @@ async function main(): Promise<void> {
   console.log(
     'Homework fixtures ready: roster 900001–900004 and 910005–910010, 4 assignments, and 4 local file records.'
   );
+  console.log(`✅ Seeded ${rewardCount} rewards (1 archived).`);
 }
 
 main()

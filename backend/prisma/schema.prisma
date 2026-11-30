@@ -209,6 +209,29 @@ model SessionFeedbackAttachment {
   @@map("session_feedback_attachments")
 }
 
+// Something students can spend points on. Archived rewards are hidden from students but kept, so
+// past redemptions still point at them.
+model Reward {
+  id               String    @id @default(uuid()) @db.Uuid
+  title            String
+  description      String?
+  cost             Int
+  // Uploaded image. Students can't download it until the files service allows reward images.
+  image_id         String?   @db.Uuid
+  // Most times one student can redeem this reward. Null means no limit.
+  redemption_limit Int?
+  // Most times this reward can be redeemed across all students. Null means no limit.
+  stock_limit      Int?
+  archived_at      DateTime? @db.Timestamp(6)
+  created_at       DateTime  @default(now()) @db.Timestamp(6)
+  updated_at       DateTime  @updatedAt @db.Timestamp(6)
+
+  image File? @relation(fields: [image_id], references: [id], onDelete: Restrict)
+
+  @@index([image_id])
+  @@map("rewards")
+}
+
 model refresh_tokens {
   id                String    @id @default(uuid()) @db.Uuid
   user_id           String    @db.Uuid
@@ -254,6 +277,7 @@ model File {
   recipients                   FileRecipient[]
   session_feedback_attachments SessionFeedbackAttachment[]
   homework                     Homework[]                  @relation("HomeworkFiles")
+  reward_images                Reward[]
 
   @@index([uploader_id])
   @@index([status, created_at])
