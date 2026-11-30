@@ -390,7 +390,7 @@ mutation {
 ```
 
 The response lists all managed profiles and selects the new student. Use the returned token for
-`myPoints` or other active-student queries. Send the refresh cookie if you also want to verify that
+requests as the newly selected student. Send the refresh cookie if you also want to verify that
 refresh restores the newly selected profile.
 
 ## Feedback fixtures
@@ -558,60 +558,17 @@ Each category is `0` or `1`. Only sent rows count toward a profile's total, so t
 students keep any points that came from outside the removed rows. A fresh auth-only seed gives
 `900001` the default of 0.
 
-## Manual session points checks
+## Points read checks
 
-Apply migrations and run a full seed on a disposable local PostgreSQL database using the
-[seed instructions](#run-the-seed). Reuse the [staff and student logins](#authenticate-feedback-requests)
-and run the reads before creating or editing rows.
+Points come back on every `SessionFeedback` under `points`, so there are no separate points queries.
+Add `points { total }` to the [feedback read queries](#feedback-read-checks) and run them before the
+save and send checks.
 
-### Read points
-
-Use `StaffPoints` with a staff token and `StudentPoints` with an active-student token.
-
-```graphql
-query StaffPoints($sessionId: UUID!, $studentId: Int!) {
-  sessionPointsForSession(sessionId: $sessionId) {
-    id
-    studentId
-    points {
-      total
-    }
-  }
-  studentSessionPoints(sessionId: $sessionId, studentId: $studentId) {
-    id
-    points {
-      total
-    }
-  }
-}
-
-query StudentPoints($sessionId: UUID!) {
-  myPoints {
-    sessionId
-    points {
-      total
-    }
-  }
-  mySessionPoints(sessionId: $sessionId) {
-    id
-    points {
-      total
-    }
-  }
-}
-```
-
-- With Today and `900001`, the staff list shows A's 7-point row and B's 3-point draft, and the
-  detail shows A's row. An existing session with no
-  rows gives `[]` for the list, and an existing student/session pair with no row gives `null` for the
-  detail. Query the detail by itself with an unused session UUID or membership ID to get `NOT_FOUND`.
-- For active student `900001`, `myPoints` returns Future (0), Today (7), Day 7 (4), then Day 8 (0).
-  Unlike `studentFeedback`, it also returns sent rows with an empty message. After selecting
-  `900002`, the list is empty and both session details are `null`. A multi-parent token with no
-  active student gets `FORBIDDEN`. An unused session UUID gives `NOT_FOUND` for `mySessionPoints`;
-  a malformed UUID variable gives `BAD_USER_INPUT`.
-- Staff tokens get `FORBIDDEN` on student-only reads, and student tokens get `FORBIDDEN` on staff
-  reads and mutations. Requests without a token get `UNAUTHENTICATED`.
+- With a staff token, `sessionFeedback` for Today returns A (7) then B (3, draft).
+- With the multi-parent token, `studentFeedback` for `900001` returns Future (0), Today (7), Day 7 (4),
+  then Day 8 (0). For `900002`, it's empty until B's draft is sent.
+- Students and parents also see sent feedback with an empty message, so points-only feedback reaches
+  them. Step 3 of the [save and send checks](#save-and-send-checks) covers this.
 
 ## Save and send checks
 
@@ -670,11 +627,11 @@ As coach, run `SaveFeedback` for A in the empty Today session:
 
 1. Expect text `Local report check`, a total of 2, `sentAt: null`, and the coach as giver and
    updater. `allStudents { membershipId points }` still shows 11 for A, and
-   A's parent doesn't see the session in `studentFeedback` or `myPoints`.
+   A's parent doesn't see the session in `studentFeedback`.
 2. As volunteer, save again with `text` set to `""` and teamwork set to `1`. Expect the same ID,
    empty text, a total of 3, and the volunteer as updater.
-3. Run `SendFeedback` for the same session and student. It gets a `sentAt`, and A's total rises to 14. The parent now sees the points in `myPoints`, but not the
-   feedback, since its message is empty.
+3. Run `SendFeedback` for the same session and student. It gets a `sentAt`, and A's total rises to 14. The parent now sees it in `studentFeedback` with empty `text` and a total of 3. Clients hide
+   the empty message.
 4. Save again with text `Edited after sending` and teamwork `0`. `sentAt` doesn't change, A's total
    drops to 13 right away, and the parent sees the new text without another send. Sending again
    returns the original `sentAt` and leaves the total at 13.

@@ -132,17 +132,6 @@ export async function listStudentFeedback(
   });
 }
 
-async function assertVisibleSession(prisma: PrismaClient, sessionId: string): Promise<void> {
-  const session = await prisma.session.findUnique({
-    where: { id: sessionId },
-    select: { status: true },
-  });
-
-  if (!session || session.status === 'draft') {
-    throw new SessionNotFoundError();
-  }
-}
-
 export async function listVisibleStudentFeedback(
   prisma: PrismaClient,
   studentId: number
@@ -151,7 +140,6 @@ export async function listVisibleStudentFeedback(
     where: {
       membership_id: studentId,
       sent_at: { not: null },
-      text: { not: '' },
       session: { status: { not: 'draft' } },
     },
     orderBy: { session: { start_datetime: 'desc' } },
@@ -163,33 +151,15 @@ export async function getVisibleStudentSessionFeedback(
   studentId: number,
   sessionId: string
 ): Promise<SessionFeedback | null> {
-  await assertVisibleSession(prisma, sessionId);
-  const feedback = await getStudentSessionFeedback(prisma, studentId, sessionId);
-
-  return feedback?.sent_at && feedback.text !== '' ? feedback : null;
-}
-
-// Unlike the feedback reads above, the points reads also return sent rows with an empty message.
-export async function listVisibleStudentPoints(
-  prisma: PrismaClient,
-  studentId: number
-): Promise<SessionFeedback[]> {
-  return prisma.sessionFeedback.findMany({
-    where: {
-      membership_id: studentId,
-      sent_at: { not: null },
-      session: { status: { not: 'draft' } },
-    },
-    orderBy: { session: { start_datetime: 'desc' } },
+  const session = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { status: true },
   });
-}
 
-export async function getVisibleStudentSessionPoints(
-  prisma: PrismaClient,
-  studentId: number,
-  sessionId: string
-): Promise<SessionFeedback | null> {
-  await assertVisibleSession(prisma, sessionId);
+  if (!session || session.status === 'draft') {
+    throw new SessionNotFoundError();
+  }
+
   const feedback = await getStudentSessionFeedback(prisma, studentId, sessionId);
 
   return feedback?.sent_at ? feedback : null;

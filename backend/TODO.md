@@ -66,13 +66,6 @@ Design: a list of the student's past sessions with attendance status and an "Unr
 and a detail page per session showing feedback, homework, attendance and points. Homework stays
 separate from session feedback (its own reads and writes).
 
-- [ ] **Merge feedback and points reads.** _Deferred: revisit later._ The detail page always reads
-      feedback and points together, and the reads check access differently: feedback reads take a
-      `studentId` plus a "manages this student" check, while `myPoints` / `mySessionPoints` use the
-      active student, so a parent can read any child's feedback but only the active child's points.
-      Both now read the same `SessionFeedback` rows, so the points queries are close duplicates of the
-      feedback queries. Proposed: drop `sessionPointsForSession`, `studentSessionPoints`, `myPoints`
-      and `mySessionPoints`, and use the feedback queries' access rule (`studentId` + manages check).
 - [ ] **Session history list.** Needs the sessions a student registered for, which depends on the
       registration/attendance table (same blocker as the coach roster). Also needs the
       "Only show sessions attended" filter.
@@ -111,9 +104,13 @@ separate from session feedback (its own reads and writes).
       `session_feedback`: one row per student per session with the message, the point categories and
       a single `sent_at`. `saveSessionFeedback` / `sendSessionFeedback` replace `saveSessionReport` /
       `sendSessionReport`, and every read returns `SessionFeedback`, with points under `points`.
+- [x] **One set of feedback reads.** `sessionFeedback`, `studentSessionFeedback` and `studentFeedback`
+      return points too, so `sessionPointsForSession`, `studentSessionPoints`, `myPoints` and
+      `mySessionPoints` are gone. Students and parents read any student they manage (`studentId` +
+      manages check) instead of only the active student, and they see sent feedback even when the
+      message is empty.
 - [x] **Save and send feedback and points together.** One save writes the message and points, and one
-      send sends both. Coaches can send with an empty message; the feedback queries hide empty
-      messages from students and parents.
+      send sends both. Coaches can send with an empty message; clients hide empty messages.
 - [x] **Draft vs. sent feedback and points.** `SessionFeedback` has a nullable `sent_at`
       (exposed as `sentAt`). Students and parents only see sent rows, and only sent points count toward
       `Student.points`. Edits after sending are visible right away and keep the original `sent_at`.

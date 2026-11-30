@@ -7,8 +7,6 @@ import {
   listSessionFeedback,
   listStudentFeedback,
   listVisibleStudentFeedback,
-  listVisibleStudentPoints,
-  getVisibleStudentSessionPoints,
   saveSessionFeedback,
   sendSessionFeedback,
   SessionFeedbackEditWindowError,
@@ -65,18 +63,6 @@ function toGraphQLError(error: unknown, sessionId: string, studentId?: number): 
   return error;
 }
 
-function requireActiveStudent(ctx: GraphQLContext): number {
-  const caller = requireRole(ctx.auth, [Role.STUDENT]);
-
-  if (caller.activeStudentId === null) {
-    throw new GraphQLError('No active student selected', {
-      extensions: { code: 'FORBIDDEN' },
-    });
-  }
-
-  return caller.activeStudentId;
-}
-
 export const sessionFeedbackResolvers = {
   Query: {
     sessionFeedback: async (
@@ -129,71 +115,6 @@ export const sessionFeedbackResolvers = {
       await assertManagesStudent(ctx.prisma, caller.userId, studentId);
 
       return listVisibleStudentFeedback(ctx.prisma, studentId);
-    },
-
-    sessionPointsForSession: async (
-      _parent: unknown,
-      args: SessionArgs,
-      ctx: GraphQLContext
-    ): Promise<SessionFeedback[]> => {
-      requireRole(ctx.auth, staffRoles);
-
-      try {
-        return await listSessionFeedback(ctx.prisma, args.sessionId);
-      } catch (error) {
-        throw toGraphQLError(error, args.sessionId);
-      }
-    },
-
-    studentSessionPoints: async (
-      _parent: unknown,
-      args: StudentSessionArgs,
-      ctx: GraphQLContext
-    ): Promise<SessionFeedback | null> => {
-      requireRole(ctx.auth, staffRoles);
-
-      const { sessionId, studentId } = args;
-      const feedback = await getStudentSessionFeedback(ctx.prisma, studentId, sessionId);
-      if (feedback) {
-        return feedback;
-      }
-
-      const [sessionCount, studentCount] = await Promise.all([
-        ctx.prisma.session.count({ where: { id: sessionId } }),
-        ctx.prisma.student.count({ where: { membership_id: studentId } }),
-      ]);
-
-      if (sessionCount && studentCount) {
-        return null;
-      }
-
-      const { name, id } =
-        sessionCount === 0
-          ? { name: 'Session', id: sessionId }
-          : { name: 'Student', id: studentId };
-      throw new GraphQLError(`${name} not found`, { extensions: { code: 'NOT_FOUND', id } });
-    },
-
-    myPoints: async (
-      _parent: unknown,
-      _args: unknown,
-      ctx: GraphQLContext
-    ): Promise<SessionFeedback[]> => {
-      return listVisibleStudentPoints(ctx.prisma, requireActiveStudent(ctx));
-    },
-
-    mySessionPoints: async (
-      _parent: unknown,
-      args: SessionArgs,
-      ctx: GraphQLContext
-    ): Promise<SessionFeedback | null> => {
-      const studentId = requireActiveStudent(ctx);
-
-      try {
-        return await getVisibleStudentSessionPoints(ctx.prisma, studentId, args.sessionId);
-      } catch (error) {
-        throw toGraphQLError(error, args.sessionId);
-      }
     },
   },
 
