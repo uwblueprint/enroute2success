@@ -2,7 +2,7 @@
 
 The dev seed (`src/scripts/seed.ts`) creates synthetic staff accounts, parent and student accounts,
 Student profiles, and development setup tokens for manual authentication checks. A full seed also
-adds fixtures for sessions, announcements, and session feedback (messages and points).
+adds fixtures for sessions, announcements, session feedback (messages and points), homework, and file metadata.
 
 ## Run the seed
 
@@ -14,13 +14,13 @@ docker compose exec backend npm run prisma:migrate:deploy
 docker compose exec backend npm run db:seed -- --auth-only
 ```
 
-`--auth-only` preserves session feedback, existing student totals, sessions, session series, and
-announcements.
+`--auth-only` preserves homework, files and their grants, session feedback, existing student totals,
+sessions, session series, and announcements.
 
-For calendar, announcement, feedback, or points checks, run a full seed. It replaces **all session
-feedback, sessions, session series, and announcements** in the local development database, including
-rows added during earlier manual checks. It subtracts the removed rows' sent points from student
-totals and sets membership `900001` to **11 points** from the new fixtures.
+For homework, calendar, announcement, feedback, or points checks, run a full seed. It replaces **all
+homework, session feedback, sessions, session series, and announcements** in the local development
+database, including rows added during earlier manual checks. It subtracts points from the removed
+sent feedback and sets membership `900001` to **11 points** from the new fixtures.
 
 ```sh
 docker compose exec backend npm run db:seed
@@ -158,10 +158,10 @@ Existing Student profiles and their ownership are preserved. A conflicting accou
 or Student identity rolls back all auth changes before touching sessions. Ordinary seeds skip setup
 cases for emails that already have an account.
 
-After checking the auth fixture IDs, a full seed replaces session feedback, sessions, session series,
-and announcements in a separate transaction. It adjusts student totals and deletes session feedback
-before deleting sessions. A failure rolls back all changes in that
-transaction.
+After checking the fixture IDs, a full seed replaces homework, session feedback, sessions,
+session series, and announcements in a separate transaction. It adjusts student totals and deletes
+homework and session feedback before deleting sessions. It removes grants sourced only
+from the deleted homework and preserves independent file grants. A failure rolls back this transaction.
 
 If a password-changing test changes a fixture password, an ordinary rerun preserves it. Use
 `--auth-only --reset-auth` to restore the seeded passwords, or use the admin password-reset mutation
@@ -661,3 +661,155 @@ is accepted, subject to staff authorization and timing rules.
 Run `--auth-only` and `--auth-only --reset-auth` and confirm the points and totals for the seeded
 profiles persist. Run the full seed twice and confirm both runs restore the five baseline rows, the
 11-point total for `900001`, and 0 for `900002`.
+
+## Homework fixtures
+
+Start with a fresh disposable local `e2s_db` and run the full seed. Use membership IDs **900001 through 900010**
+as the manual roster. The first four have the [sample logins](#student-fixtures). The other six
+start unclaimed and are created only by the full seed. Use the [feedback session IDs](#feedback-fixtures)
+for Today, Today (empty), Day 7, and Day 8. Reseed if the local date in `ORG_TIMEZONE` changes.
+
+| Session                                                 | Student    | Baseline homework                           | Attachments                   |
+| ------------------------------------------------------- | ---------- | ------------------------------------------- | ----------------------------- |
+| Today                                                   | 900001 (A) | Published by coach                          | Practice, Checklist, Handbook |
+| Today                                                   | 900002 (B) | Blank draft by coach                        | Practice                      |
+| Day 7                                                   | A          | Published by coach                          | Checklist                     |
+| Draft workshop (`10000000-0000-4000-8000-000000000006`) | B          | Published by coach, hidden with its session | None                          |
+
+Today (empty) and Day 8 start with no homework. Files are local metadata fixtures. Use the UUIDs
+below in `fileIds`. A has an independent Handbook grant in addition to homework access.
+
+| File      | UUID                                   | Status  |
+| --------- | -------------------------------------- | ------- |
+| Practice  | `40000000-0000-4000-8000-000000000001` | Ready   |
+| Checklist | `40000000-0000-4000-8000-000000000002` | Ready   |
+| Handbook  | `40000000-0000-4000-8000-000000000003` | Ready   |
+| Pending   | `40000000-0000-4000-8000-000000000004` | Pending |
+
+## Manual homework checks
+
+Use the [staff and family login operations](#authenticate-feedback-requests). In a GraphQL client,
+select the operation by name and use the same fragment for writes, staff reads, and family reads.
+
+```graphql
+fragment Assignment on Homework {
+  id
+  sessionId
+  studentId
+  giverId
+  content
+  links
+  files {
+    id
+  }
+  sentAt
+  createdAt
+  updatedAt
+}
+mutation Save($s: UUID!, $groups: [HomeworkAssignmentInput!]!) {
+  saveHomework(sessionId: $s, assignments: $groups) {
+    ...Assignment
+  }
+}
+mutation Publish($id: UUID!) {
+  sendHomework(id: $id) {
+    ...Assignment
+  }
+}
+mutation Edit($id: UUID!, $input: UpdateHomeworkInput!) {
+  updateHomework(id: $id, input: $input) {
+    ...Assignment
+  }
+}
+query Staff($s: UUID!, $sent: Boolean) {
+  sessionHomework(sessionId: $s, sent: $sent) {
+    ...Assignment
+  }
+}
+query Family($s: UUID!) {
+  mySessionHomework(sessionId: $s) {
+    ...Assignment
+  }
+}
+query History {
+  myHomework {
+    ...Assignment
+  }
+}
+```
+
+For example, these `Save` variables start check 1. For `Edit`, supply the same content, fileIds,
+and links fields in `input`, and use the homework UUID returned by a read or write.
+
+```json
+{
+  "s": "10000000-0000-4000-8000-000000000001",
+  "groups": [
+    {
+      "studentIds": [900002, 900003],
+      "content": "",
+      "fileIds": ["40000000-0000-4000-8000-000000000001"],
+      "links": []
+    }
+  ]
+}
+```
+
+Inspect file access in local PostgreSQL after each attachment change. Compare rows by file and
+student, including the grant timestamp when checking retries.
+
+```sql
+SELECT student_id, file_id, independently_granted, created_at
+FROM file_recipients
+WHERE student_id BETWEEN 900001 AND 900010
+ORDER BY student_id, file_id;
+```
+
+Run these checks in order from a full seed. To publish homework for a group, call `Save` once
+with the assignments, then call `Publish` separately for each returned homework UUID.
+
+1. **Bulk draft.** As coach, save the example group. As volunteer, reopen Today with `sent: false`.
+   Expect B and 900003, both with Practice and null `sentAt`. Sign in with each membership ID.
+   Each `mySessionHomework` returns null and neither has a Practice grant.
+2. **Count unpublished homework.** In Today (empty), read `sent: true`. Count the roster IDs absent
+   from the returned `studentId` set. Publish nonblank instructions with empty files and links to
+   900001–900009 in one group, then to 900010 separately. Repeat the read after each action.
+   Expect **10 → 1 → 0** missing, ten distinct homework UUIDs, and a non-null `sentAt` on each row.
+3. **Grouped save and rollback.** In Day 7, save assignments for 900003 with Practice and 900004
+   with Checklist in one request, using different instructions. Publish each UUID and confirm each
+   family sees the assigned instructions and file. Retry the save with different instructions for
+   the first group and add 900003 to the second group. Expect
+   `BAD_USER_INPUT`. Restore distinct IDs and give the second group Pending. Expect `BAD_USER_INPUT`.
+   An absent file UUID gives `NOT_FOUND`. After each failure compare all staff rows and grants to
+   their pre-request values, including timestamps.
+4. **First publication.** Record B's Today draft UUID. As admin, try publishing the blank draft and
+   expect `BAD_USER_INPUT`. Edit it to add nonblank content and keep Practice, then publish the same
+   UUID. Expect the original coach as giver and a non-null `sentAt`. B sees it immediately. Staff
+   find it under `sent: true` only.
+5. **Published edits and grants.** Record A's Today UUID, coach giver, and first `sentAt`. As volunteer,
+   edit by UUID with new text, an HTTPS link, and no files. A's family sees those exact fields.
+   A loses Practice, keeps Checklist through Day 7, and keeps the independent Handbook grant.
+   B keeps Practice. As admin, save A's Today group with different text, a different link, and
+   Practice. A sees the new values and regains Practice. Compare UUID, giver, and `sentAt` after both writes.
+6. **Retry.** Snapshot B's Today row and the grant query. Repeat check 4's identical publish.
+   Compare the complete row, including all three timestamps, and every grant with the snapshots.
+   Student 900003's Today draft must still appear under `sent: false`.
+7. **Profile isolation.** Log in by multi-parent email. With no active profile both family queries
+   return `FORBIDDEN`. Call `selectActiveStudent(membershipId: …) { accessToken }` for A, then B,
+   using the returned token after each switch. Both reads show only that student's published work,
+   newest session first in `myHomework`. B's workshop is absent and its single-session read returns
+   `NOT_FOUND`. To check current ownership on the disposable DB, keep B's token, temporarily set
+   `students.manager_id` to null for membership 900002, then repeat both reads. Expect `FORBIDDEN`.
+   Restore its original manager (`00000000-0000-4000-8000-000000000005`).
+8. **Roles.** Without a bearer token, call each read and mutation with valid variables and expect
+   `UNAUTHENTICATED`. With both the self-managed student and a parent token, the staff query and
+   all three mutations return `FORBIDDEN`. Staff tokens get `FORBIDDEN` on both family queries.
+9. **Local edit window.** For each of coach and volunteer, save and publish for 900010 in Day 7,
+   then edit the returned row. All succeed. As admin, save for 900010 in Day 8 to obtain an edit
+   UUID. Repeat all three writes there as coach and volunteer and expect `FORBIDDEN` each time.
+   As admin, publish and edit the Day 8 assignment successfully.
+
+To verify a reseed, record the independent Handbook grant's `created_at`. Run `--auth-only`
+and confirm the edited homework and grants persist. Run the full seed twice. Each run restores
+the four baseline assignments and their attachments, clears grants that came only from removed
+homework, and preserves the original timestamp on the independent grant.

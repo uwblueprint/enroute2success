@@ -1,5 +1,5 @@
 /**
- * Dev-only seed for authentication, sessions, announcements, feedback, and points.
+ * Dev-only seed for authentication, sessions, announcements, feedback, points, and homework.
  *
  * ⚠️  NOT FOR PRODUCTION. It requires NODE_ENV=development and a DATABASE_URL
  * pointing at the local e2s_db database.
@@ -16,7 +16,7 @@
  *
  * Feedback fixtures attach to the multi-parent account's students (900001, 900002),
  * which the auth fixtures create.
- * A full seed replaces session feedback, sessions, series, and announcements in one transaction.
+ * A full seed replaces homework, session feedback, sessions, series, and announcements in one transaction.
  * Fixture coverage (maps to the testing checklist):
  *  - Sessions with AND without `max_attendees`.
  *  - One `draft` and one `cancelled` session.
@@ -37,6 +37,7 @@
 import 'dotenv/config';
 import { Role } from '../../generated/client';
 import type { Prisma, session_status, session_type } from '../../generated/client';
+import { syncHomeworkFileRecipients } from '../services/homeworkService';
 import { sumSessionPoints } from '../services/sessionFeedbackService';
 import {
   ORG_TIMEZONE,
@@ -72,6 +73,7 @@ const FEEDBACK_SESSION_IDS = {
   empty: '10000000-0000-4000-8000-000000000005',
 };
 const POINTS_STUDENT_ID = 900001;
+const DRAFT_SESSION_ID = '10000000-0000-4000-8000-000000000006';
 
 const accounts = [
   {
@@ -118,12 +120,19 @@ const accounts = [
   },
 ];
 
-const students = [
+const authStudents = [
   { membershipId: 900001, firstName: 'Dev Sibling One', managerId: MULTI_PARENT_ID },
   { membershipId: 900002, firstName: 'Dev Sibling Two', managerId: MULTI_PARENT_ID },
   { membershipId: 900003, firstName: 'Dev Only Child', managerId: SINGLE_PARENT_ID },
   { membershipId: 900004, firstName: 'Dev Self Managed', managerId: SELF_MANAGED_ID },
 ];
+
+// Unclaimed profiles used only by the full seed's ten-student homework roster.
+const homeworkStudents = Array.from({ length: 6 }, (_, index) => ({
+  membershipId: 900005 + index,
+  firstName: `Dev Homework ${index + 5}`,
+  managerId: null,
+}));
 
 // Email-only signup links. Opening a valid one lands on the finish-setup page, where the
 // student's details are collected and a membership ID is generated.
@@ -161,7 +170,8 @@ function requireDevelopmentDatabase(): void {
   }
 }
 
-async function seedAuthFixtures(resetAuth: boolean): Promise<void> {
+async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<void> {
+  const students = authOnly ? authStudents : [...authStudents, ...homeworkStudents];
   const preparedAccounts = await Promise.all(
     accounts.map(async (account) => ({
       ...account,
@@ -246,7 +256,7 @@ async function seedAuthFixtures(resetAuth: boolean): Promise<void> {
             );
           }
 
-          if (resetAuth) {
+          if (resetAuth && student.managerId !== null) {
             await tx.student.update({
               where: { membership_id: student.membershipId },
               data: { manager_id: student.managerId },
@@ -474,8 +484,9 @@ async function seedSessions(tx: Prisma.TransactionClient): Promise<void> {
       image_urls: [],
     },
 
-    // 4) DRAFT session (readable by anyone until auth lands). Current month.
+    // 4) Current-month draft workshop. Its published homework stays hidden from families.
     {
+      id: DRAFT_SESSION_ID,
       session_series_id: null,
       name: 'Draft: Advanced Tactics Workshop',
       description: 'Not yet published.',
@@ -778,6 +789,96 @@ async function clearSessionFeedback(tx: Prisma.TransactionClient): Promise<void>
   await tx.sessionFeedback.deleteMany({});
 }
 
+async function clearHomework(tx: Prisma.TransactionClient): Promise<void> {
+  const published = await tx.homework.findMany({
+    where: { sent_at: { not: null }, files: { some: {} } },
+    select: { receiver: true, sent_at: true, files: { select: { id: true } } },
+  });
+  await tx.homework.deleteMany({});
+  for (const row of published) {
+    await syncHomeworkFileRecipients(
+      tx,
+      row,
+      row.files.map((file) => file.id),
+      []
+    );
+  }
+}
+
+async function seedHomework(tx: Prisma.TransactionClient): Promise<void> {
+  const solo = '40000000-0000-4000-8000-000000000001';
+  const shared = '40000000-0000-4000-8000-000000000002';
+  const independent = '40000000-0000-4000-8000-000000000003';
+  const pending = '40000000-0000-4000-8000-000000000004';
+  const files = [
+    { id: solo, name: 'practice.txt', status: 'ready' },
+    { id: shared, name: 'checklist.txt', status: 'ready' },
+    { id: independent, name: 'handbook.txt', status: 'ready' },
+    { id: pending, name: 'pending.txt', status: 'pending' },
+  ] as const;
+  for (const { id, name, status } of files) {
+    const storage_key = `dev-seed/homework/${name}`;
+    const metadata = { original_name: name, mime_type: 'text/plain', size_bytes: 128, status };
+    await tx.file.upsert({
+      where: { id, storage_key },
+      create: { id, storage_key, uploader_id: ADMIN_ID, ...metadata },
+      update: metadata,
+    });
+  }
+  await tx.fileRecipient.upsert({
+    where: { file_id_student_id: { file_id: independent, student_id: 900001 } },
+    create: { file_id: independent, student_id: 900001, independently_granted: true },
+    update: { independently_granted: true },
+  });
+
+  const { today, day7 } = FEEDBACK_SESSION_IDS;
+  const sentAt = new Date();
+  const rows = [
+    {
+      id: '50000000-0000-4000-8000-000000000001',
+      session_id: today,
+      receiver: 900001,
+      content: 'Practice your opening.',
+      sent_at: sentAt,
+      fileIds: [solo, shared, independent],
+    },
+    {
+      id: '50000000-0000-4000-8000-000000000002',
+      session_id: today,
+      receiver: 900002,
+      content: '',
+      sent_at: null,
+      fileIds: [solo],
+    },
+    {
+      id: '50000000-0000-4000-8000-000000000003',
+      session_id: day7,
+      receiver: 900001,
+      content: 'Review the checklist.',
+      sent_at: sentAt,
+      fileIds: [shared],
+    },
+    {
+      id: '50000000-0000-4000-8000-000000000004',
+      session_id: DRAFT_SESSION_ID,
+      receiver: 900002,
+      content: 'Preview the workshop.',
+      sent_at: sentAt,
+      fileIds: [],
+    },
+  ];
+  for (const { fileIds, ...row } of rows) {
+    const homework = await tx.homework.create({
+      data: {
+        ...row,
+        giver: COACH_ID,
+        files: { connect: fileIds.map((id) => ({ id })) },
+      },
+    });
+    await syncHomeworkFileRecipients(tx, homework, [], fileIds);
+  }
+}
+
 async function main(): Promise<void> {
   requireDevelopmentDatabase();
   const args = process.argv.slice(2);
@@ -786,21 +887,25 @@ async function main(): Promise<void> {
     throw new SeedError('Supported seed options: --auth-only, --reset-auth.');
   }
 
-  await seedAuthFixtures(args.includes('--reset-auth'));
+  const authOnly = args.includes('--auth-only');
+  await seedAuthFixtures(args.includes('--reset-auth'), authOnly);
 
-  if (args.includes('--auth-only')) {
+  if (authOnly) {
     console.log('Auth-only seed complete.');
     return;
   }
 
   const points = await prisma.$transaction(
     async (tx) => {
-      // Feedback must be removed before sessions because its session FK uses Restrict.
+      // Homework writers lock the session first. Keep them out during reset and grant cleanup.
+      await tx.$executeRaw`LOCK TABLE "session" IN EXCLUSIVE MODE`;
+      await clearHomework(tx);
       await clearSessionFeedback(tx);
       await tx.session.deleteMany({});
       await tx.session_series.deleteMany({});
       await seedSessions(tx);
       const points = await seedFeedback(tx);
+      await seedHomework(tx);
       await seedAnnouncements(tx);
       return points;
     },
@@ -808,6 +913,9 @@ async function main(): Promise<void> {
   );
   console.log(
     `✅ Session feedback fixtures ready: multi-parent students 900001/900002, 5 sessions, 5 feedback entries (1 unsent draft), and ${points} points for ${POINTS_STUDENT_ID}.`
+  );
+  console.log(
+    'Homework fixtures ready: roster 900001–900010, 4 assignments, and 4 local file records.'
   );
 }
 
