@@ -43,5 +43,8 @@ export const homeworkTypeDefs = `#graphql
 
     "Staff only. Edit one assignment while preserving its publication status."
     updateHomework(id: UUID!, input: UpdateHomeworkInput!): Homework!
+
+    "Staff only. Publish homework for the selected students or edit their published assignments."
+    sendHomework(sessionId: UUID!, assignments: [HomeworkAssignmentInput!]!): [Homework!]!
   }
 `;

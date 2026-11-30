@@ -148,18 +148,37 @@ async function prepareHomeworkWrite(
 const assignmentState = { id: true, sent_at: true, files: { select: { id: true } } } as const;
 type AssignmentState = Prisma.HomeworkGetPayload<{ select: typeof assignmentState }>;
 
+function requirePublishedContent(content: string) {
+  if (!content.trim()) {
+    throw new InvalidHomeworkError('Published homework requires nonblank instructions', 'content');
+  }
+}
+
+function matchesAssignment(
+  row: AssignmentState & Pick<Homework, 'content' | 'links'>,
+  input: UpdateHomeworkInput
+) {
+  const fileIds = new Set(input.fileIds);
+  return (
+    row.content === input.content &&
+    row.links.length === input.links.length &&
+    row.links.every((link, index) => link === input.links[index]) &&
+    row.files.length === fileIds.size &&
+    row.files.every((file) => fileIds.has(file.id))
+  );
+}
+
 async function editAssignment(
   tx: Prisma.TransactionClient,
   existing: AssignmentState,
-  { content, links, fileIds }: UpdateHomeworkInput
+  { content, links, fileIds }: UpdateHomeworkInput,
+  firstPublication?: { sent_at: Date; giver: string }
 ) {
-  if (existing.sent_at !== null && !content.trim()) {
-    throw new InvalidHomeworkError('Published homework requires nonblank instructions', 'content');
-  }
+  if (existing.sent_at !== null) requirePublishedContent(content);
 
   const saved = await tx.homework.update({
     where: { id: existing.id },
-    data: { content, links, files: { set: fileIds.map((id) => ({ id })) } },
+    data: { ...firstPublication, content, links, files: { set: fileIds.map((id) => ({ id })) } },
     include: { files: true },
   });
   await syncHomeworkFileRecipients(
@@ -171,12 +190,13 @@ async function editAssignment(
   return saved;
 }
 
-export async function saveHomework(
+async function writeHomeworkAssignments(
   prisma: PrismaClient,
   sessionId: string,
   assignments: HomeworkAssignmentInput[],
   staffId: string,
-  role: Role
+  role: Role,
+  action: 'save' | 'send'
 ) {
   return prisma.$transaction(
     async (tx) => {
@@ -185,29 +205,37 @@ export async function saveHomework(
       await prepareHomeworkWrite(tx, role, sessionId, studentIds, fileIds);
       const existing = await tx.homework.findMany({
         where: { session_id: sessionId, receiver: { in: studentIds } },
-        select: { ...assignmentState, receiver: true },
+        include: { files: true },
       });
       const byStudent = new Map(existing.map((row) => [row.receiver, row]));
+      const publication = action === 'send' ? { sent_at: new Date(), giver: staffId } : undefined;
       const saved = [];
       for (const group of assignments) {
+        if (publication) requirePublishedContent(group.content);
         for (const receiver of group.studentIds) {
           const row = byStudent.get(receiver);
           if (row) {
-            saved.push(await editAssignment(tx, row, group));
+            if (publication && row.sent_at !== null && matchesAssignment(row, group)) {
+              saved.push(row);
+              continue;
+            }
+            const firstPublication = row.sent_at === null ? publication : undefined;
+            saved.push(await editAssignment(tx, row, group, firstPublication));
           } else {
-            saved.push(
-              await tx.homework.create({
-                data: {
-                  session_id: sessionId,
-                  receiver,
-                  giver: staffId,
-                  content: group.content,
-                  links: group.links,
-                  files: { connect: group.fileIds.map((id) => ({ id })) },
-                },
-                include: { files: true },
-              })
-            );
+            const created = await tx.homework.create({
+              data: {
+                session_id: sessionId,
+                receiver,
+                giver: staffId,
+                sent_at: publication?.sent_at,
+                content: group.content,
+                links: group.links,
+                files: { connect: group.fileIds.map((id) => ({ id })) },
+              },
+              include: { files: true },
+            });
+            await syncHomeworkFileRecipients(tx, created, [], group.fileIds);
+            saved.push(created);
           }
         }
       }
@@ -215,6 +243,26 @@ export async function saveHomework(
     },
     { isolationLevel: 'ReadCommitted' }
   );
+}
+
+export function saveHomework(
+  prisma: PrismaClient,
+  sessionId: string,
+  assignments: HomeworkAssignmentInput[],
+  staffId: string,
+  role: Role
+) {
+  return writeHomeworkAssignments(prisma, sessionId, assignments, staffId, role, 'save');
+}
+
+export function sendHomework(
+  prisma: PrismaClient,
+  sessionId: string,
+  assignments: HomeworkAssignmentInput[],
+  staffId: string,
+  role: Role
+) {
+  return writeHomeworkAssignments(prisma, sessionId, assignments, staffId, role, 'send');
 }
 
 export async function updateHomework(
