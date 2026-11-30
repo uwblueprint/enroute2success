@@ -946,3 +946,28 @@ mutation Adjust($studentId: Int!, $amount: Int!, $note: String) {
 | `amount` of 0                     | `BAD_USER_INPUT`, field `amount` |
 | `note` longer than 500 characters | `BAD_USER_INPUT`, field `note`   |
 | Unknown membership ID             | `NOT_FOUND`                      |
+
+### Points history checks
+
+```graphql
+query History($studentId: Int!, $filter: PointsHistoryFilter) {
+  studentPointsHistory(studentId: $studentId, filter: $filter) {
+    kind
+    amount
+    occurredAt
+    sessionName
+    rewardTitle
+    note
+  }
+}
+```
+
+After a fresh full seed, redeem the sticker pack for A and, as coach, add 3 with a note. Then, with
+the multi-parent token and `studentId` `900001`:
+
+- `ALL` returns the adjustment (+3), the redemption (-5, `rewardTitle: "Sticker pack"`), then Today
+  (+7) and Day 7 (+4) by session date. Day 8 and Future are left out because they're worth 0
+  points. The amounts add up to A's balance, 9.
+- `EARNED` returns the three positive entries, and `SPENT` returns only the redemption.
+- `studentId` `900002` returns `[]`, since B's only feedback is an unsent draft. A student the parent
+  doesn't manage, such as `900003`, gets `FORBIDDEN`. Staff can query any student.

@@ -100,6 +100,13 @@ and spent. Students redeem instantly; staff hand over the item in person.
 - [ ] **Per-student redemption count.** `Reward.stockRemaining` covers stock, but there's no field
       for how many times a student has redeemed a reward, so the frontend can't grey out rewards
       that hit their per-student limit before the student tries. `redeemReward` still enforces it.
+- [ ] **Points history paging.** `studentPointsHistory` returns everything at once, which is fine for
+      a season of sessions. Add cursor paging if lists get long.
+- [ ] **Don't let a session with sent feedback go back to draft.** Decided rule for whoever adds
+      session editing (there's no `updateSession` mutation yet): reject changing `status` to draft if
+      the session has any `session_feedback` with `sent_at` set, with a clear error code. Sent points
+      count toward `Student.points`, but `studentPointsHistory` and the feedback reads hide draft
+      sessions, so drafting one would make the history stop adding up to the balance.
 - [ ] **Admin reward screens.** Not designed yet. `createReward` / `updateReward` cover add, edit
       and archive.
 
