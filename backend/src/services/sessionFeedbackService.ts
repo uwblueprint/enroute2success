@@ -30,6 +30,7 @@ export type SaveSessionFeedbackInput = {
   studentId: number;
   text: string;
   points: SessionPointsInput;
+  links: string[];
   staffId: string;
 };
 
@@ -205,7 +206,7 @@ export async function saveSessionFeedback(
   input: SaveSessionFeedbackInput,
   role: Role
 ): Promise<SessionFeedback> {
-  const { sessionId, studentId, text, staffId } = input;
+  const { sessionId, studentId, text, links, staffId } = input;
   const scores = toSessionPointScores(input.points);
 
   return prisma.$transaction(
@@ -225,6 +226,7 @@ export async function saveSessionFeedback(
             membership_id: studentId,
             text,
             ...scores,
+            links,
             given_by: staffId,
             updated_by: staffId,
           },
@@ -233,7 +235,7 @@ export async function saveSessionFeedback(
 
       const feedback = await tx.sessionFeedback.update({
         where: { id: existing.id },
-        data: { text, ...scores, updated_by: staffId },
+        data: { text, ...scores, links, updated_by: staffId },
       });
 
       // Sent points already count toward the student's total, and edits to them go out right away.

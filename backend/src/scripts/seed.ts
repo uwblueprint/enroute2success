@@ -692,6 +692,7 @@ async function seedFeedback(tx: Prisma.TransactionClient): Promise<number> {
       respect: 1,
       sportsmanship: 1,
       attended_workshop: 1,
+      links: ['https://example.com/putting-drill'],
     },
     {
       id: DRAFT_FEEDBACK_ID,

@@ -18,6 +18,7 @@ import {
 import type { SessionPointsInput } from '../../services/sessionFeedbackService';
 import { allRoles, assertManagesStudent, requireRole, staffRoles } from '../../utils/auth';
 import {
+  validateFeedbackLinks,
   validateFeedbackText,
   validatePositiveInt,
   validateSessionPoints,
@@ -40,6 +41,7 @@ type SaveSessionFeedbackArgs = {
     studentId: number;
     text: string;
     points: SessionPointsInput;
+    links: string[];
   };
 };
 
@@ -129,11 +131,12 @@ export const sessionFeedbackResolvers = {
       const studentId = validatePositiveInt(args.input.studentId, 'studentId');
       const text = validateFeedbackText(args.input.text);
       validateSessionPoints(points);
+      const links = validateFeedbackLinks(args.input.links);
 
       try {
         return await saveSessionFeedback(
           ctx.prisma,
-          { sessionId, studentId, text, points, staffId: caller.userId },
+          { sessionId, studentId, text, points, links, staffId: caller.userId },
           caller.role
         );
       } catch (error) {
