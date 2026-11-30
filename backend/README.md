@@ -419,7 +419,7 @@ the local calendar date changes before your timing checks.
 | `20000000-0000-4000-8000-000000000005` | A       | Future  | Admin           | 0      | Yes        |
 
 Every seeded entry initially has `updated_by = given_by` and `updated_at = created_at`. Sent entries
-have `sent_at = created_at`. B's Today entry is an unsent draft: staff can see it, but the parent and
+have `sent_at = created_at`. A's Today entry has one link, `https://example.com/putting-drill`. B's Today entry is an unsent draft: staff can see it, but the parent and
 student can't until it's sent with `sendSessionFeedback`. The Today entry for
 A has an earlier creation timestamp than B's entry, regardless of insertion ordering. Old and future
 entries are inserted directly by the seed to make both permitted and forbidden update cases available.
@@ -583,6 +583,7 @@ mutation SaveFeedback($input: SaveSessionFeedbackInput!) {
     sentAt
     givenById
     updatedById
+    links
     points {
       teamwork
       total
@@ -620,16 +621,17 @@ As coach, run `SaveFeedback` for A in the empty Today session:
       "extraRecognition": 0,
       "attendedWorkshop": 0,
       "wonTournament": 0
-    }
+    },
+    "links": ["  https://example.com/drill  "]
   }
 }
 ```
 
-1. Expect text `Local report check`, a total of 2, `sentAt: null`, and the coach as giver and
-   updater. `allStudents { membershipId points }` still shows 11 for A, and
-   A's parent doesn't see the session in `studentFeedback`.
-2. As volunteer, save again with `text` set to `""` and teamwork set to `1`. Expect the same ID,
-   empty text, a total of 3, and the volunteer as updater.
+1. Expect text `Local report check`, links `["https://example.com/drill"]` (trimmed), a total of
+   2, `sentAt: null`, and the coach as giver and updater. `allStudents { membershipId points }`
+   still shows 11 for A, and A's parent doesn't see the session in `studentFeedback`.
+2. As volunteer, save again with `text` set to `""`, `links` set to `[]` and teamwork set to `1`.
+   Expect the same ID, empty text, no links, a total of 3, and the volunteer as updater.
 3. Run `SendFeedback` for the same session and student. It gets a `sentAt`, and A's total rises to 14. The parent now sees it in `studentFeedback` with empty `text` and a total of 3. Clients hide
    the empty message.
 4. Save again with text `Edited after sending` and teamwork `0`. `sentAt` doesn't change, A's total
@@ -647,6 +649,7 @@ Check `errors[].extensions.code` for failures:
 | Absent session UUID or membership ID                      | `NOT_FOUND`                     |
 | A point category set to `2`                               | `BAD_USER_INPUT`, that category |
 | `text` longer than 5,000 characters                       | `BAD_USER_INPUT`, field `text`  |
+| A link that isn't an http(s) URL, or more than 10 links   | `BAD_USER_INPUT`, field `links` |
 | Coach or volunteer saves or sends for Today or Day 7      | Success                         |
 | Coach or volunteer saves or sends for Day 8 or Future     | `FORBIDDEN`                     |
 | Coach or volunteer sends A's already-sent Day 8 feedback  | Returned unchanged              |

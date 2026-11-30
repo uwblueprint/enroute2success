@@ -9,6 +9,8 @@ export const sessionFeedbackTypeDefs = `#graphql
     "Can be empty when a coach only awards points. Clients should hide an empty message."
     text: String!
     points: SessionPoints!
+    "Web links the coach attached, in the order they were added."
+    links: [String!]!
     "ISO 8601. Null while the feedback is a draft that students and parents can't see, and whose points don't count toward the student's total."
     sentAt: String
     "ISO 8601"
@@ -51,6 +53,8 @@ export const sessionFeedbackTypeDefs = `#graphql
     "Can be empty."
     text: String!
     points: SessionPointsInput!
+    "Replaces the saved links. Up to 10 http(s) URLs, each at most 2,048 characters. Pass [] for none."
+    links: [String!]!
   }
 
   extend type Query {

@@ -13,6 +13,8 @@ const PHONE_MIN_LENGTH = 7;
 const PHONE_MAX_LENGTH = 20;
 const EARLIEST_BIRTH_DATE = '1900-01-01';
 const FEEDBACK_TEXT_MAX_LENGTH = 5000;
+const FEEDBACK_LINK_MAX_LENGTH = 2048;
+const FEEDBACK_LINKS_MAX_COUNT = 10;
 
 export function badUserInput(message: string, field: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT', field } });
@@ -175,4 +177,27 @@ export function validateSessionPoints(points: SessionPointsInput): void {
       throw badUserInput(`${field} must be an integer from 0 to 1`, field);
     }
   }
+}
+
+export function validateFeedbackLinks(links: string[]): string[] {
+  if (links.length > FEEDBACK_LINKS_MAX_COUNT) {
+    throw badUserInput(`links can have at most ${FEEDBACK_LINKS_MAX_COUNT} entries`, 'links');
+  }
+
+  return links.map((link) => {
+    const trimmed = validateText(link, 'links', FEEDBACK_LINK_MAX_LENGTH);
+    let url: URL;
+
+    try {
+      url = new URL(trimmed);
+    } catch {
+      throw badUserInput(`links must be valid URLs: ${trimmed}`, 'links');
+    }
+
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw badUserInput(`links must start with http:// or https://: ${trimmed}`, 'links');
+    }
+
+    return trimmed;
+  });
 }

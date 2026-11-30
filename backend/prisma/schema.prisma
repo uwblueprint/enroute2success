@@ -171,6 +171,8 @@ model SessionFeedback {
   extra_recognition Int       @default(0)
   attended_workshop Int       @default(0)
   won_tournament    Int       @default(0)
+  // Web links the coach attached. Uploaded files are in session_feedback_attachments.
+  links             String[]  @default([])
   given_by          String    @db.Uuid
   updated_by        String    @db.Uuid
   // Only set on the first send: edits after that go out as soon as they're saved. Only sent rows
@@ -179,14 +181,29 @@ model SessionFeedback {
   created_at        DateTime  @default(now()) @db.Timestamp(6)
   updated_at        DateTime  @updatedAt @db.Timestamp(6)
 
-  session session    @relation(fields: [session_id], references: [id], onDelete: Restrict)
-  student Student    @relation(fields: [membership_id], references: [membership_id], onDelete: Cascade)
-  author  StaffUsers @relation("SessionFeedbackGiver", fields: [given_by], references: [id])
-  updater StaffUsers @relation("SessionFeedbackUpdater", fields: [updated_by], references: [id])
+  session     session                     @relation(fields: [session_id], references: [id], onDelete: Restrict)
+  student     Student                     @relation(fields: [membership_id], references: [membership_id], onDelete: Cascade)
+  author      StaffUsers                  @relation("SessionFeedbackGiver", fields: [given_by], references: [id])
+  updater     StaffUsers                  @relation("SessionFeedbackUpdater", fields: [updated_by], references: [id])
+  attachments SessionFeedbackAttachment[]
 
   @@unique([session_id, membership_id])
   @@index([membership_id])
   @@map("session_feedback")
+}
+
+// Files attached to session feedback. Not exposed through the API until file uploads are finished.
+model SessionFeedbackAttachment {
+  session_feedback_id String   @db.Uuid
+  file_id             String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamp(6)
+
+  session_feedback SessionFeedback @relation(fields: [session_feedback_id], references: [id], onDelete: Cascade)
+  file             File            @relation(fields: [file_id], references: [id], onDelete: Restrict)
+
+  @@id([session_feedback_id, file_id])
+  @@index([file_id])
+  @@map("session_feedback_attachments")
 }
 
 model refresh_tokens {
@@ -230,8 +247,9 @@ model File {
   created_at    DateTime    @default(now()) @db.Timestamp(6)
   updated_at    DateTime    @updatedAt @db.Timestamp(6)
 
-  uploader   User            @relation(fields: [uploader_id], references: [id], onDelete: Restrict)
-  recipients FileRecipient[]
+  uploader                     User                        @relation(fields: [uploader_id], references: [id], onDelete: Restrict)
+  recipients                   FileRecipient[]
+  session_feedback_attachments SessionFeedbackAttachment[]
 
   @@index([uploader_id])
   @@index([status, created_at])

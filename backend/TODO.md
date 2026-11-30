@@ -52,11 +52,15 @@ attachments, ticks point criteria, then either **Save changes** (draft) or **Sen
 - [ ] **"Live" session status.** Header shows a Live badge; `SessionStatus` only has
       draft/scheduled/cancelled. Either derive it on the frontend from start/end times or add a
       computed field.
-- [ ] **Feedback attachments (files team).** Coaches attach uploaded files (e.g. a 112 MB `.mp4`) and
-      web links to a student's feedback. `File` has no link to feedback/session, and there's no link
-      attachment type. Needs a feedback ↔ attachment relation (file or URL) and to follow the
-      draft/sent visibility rules. Attachments should be saved through `saveSessionFeedback` so the
-      message, points and attachment still save in one transaction.
+- [ ] **Feedback file attachments (files team).** Coaches attach uploaded files (e.g. a 112 MB
+      `.mp4`) to a student's feedback. The schema has `session_feedback_attachments` (a join table to
+      `files`), but it isn't in the API yet. (Web links are done: `links` on `SessionFeedback` and
+      `SaveSessionFeedbackInput`.) Still needed: `attachmentIds` on `SaveSessionFeedbackInput` (check the
+      files exist and are ready, and replace the whole set on each save) and `attachments` on
+      `SessionFeedback`, saved in the same `saveSessionFeedback` transaction. The join table's file FK
+      is `Restrict`, so also count `session_feedback_attachments` in the files service's
+      `isFileAttached`. Then deleting an attached file returns `FileInUseError` instead of a database
+      error, and students and parents can download files attached to feedback they can see.
 - [ ] **Student avatar.** Design shows a profile picture per student; `Student` has no image field.
       Low priority (placeholder works).
 
