@@ -1,4 +1,5 @@
-import type { PrismaClient } from '../../generated/client';
+import { Prisma, type Homework, type PrismaClient } from '../../generated/client';
+import { StudentNotFoundError } from './sessionPointsService';
 
 export async function listSessionHomework(
   prisma: PrismaClient,
@@ -46,4 +47,50 @@ export async function getSessionWithStudentHomework(
       },
     },
   });
+}
+
+export async function lockHomeworkRecipients(tx: Prisma.TransactionClient, studentIds: number[]) {
+  const ids = [...new Set(studentIds)];
+  if (ids.length === 0) return;
+
+  const students = await tx.$queryRaw<{ membership_id: number }[]>`
+    SELECT "membership_id" FROM "students"
+    WHERE "membership_id" IN (${Prisma.join(ids)})
+    ORDER BY "membership_id" FOR NO KEY UPDATE
+  `;
+  if (students.length !== ids.length) throw new StudentNotFoundError();
+}
+
+export async function syncHomeworkFileRecipients(
+  tx: Prisma.TransactionClient,
+  homework: Pick<Homework, 'receiver' | 'sent_at'>,
+  previousFileIds: string[],
+  desiredFileIds: string[]
+) {
+  if (homework.sent_at === null) return;
+
+  const studentId = homework.receiver;
+  const desired = new Set(desiredFileIds);
+  if (desired.size > 0) {
+    await tx.fileRecipient.createMany({
+      data: [...desired].map((fileId) => ({
+        file_id: fileId,
+        student_id: studentId,
+        independently_granted: false,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  const removed = previousFileIds.filter((id) => !desired.has(id));
+  if (removed.length > 0) {
+    await tx.fileRecipient.deleteMany({
+      where: {
+        student_id: studentId,
+        file_id: { in: removed },
+        independently_granted: false,
+        file: { homework: { none: { receiver: studentId, sent_at: { not: null } } } },
+      },
+    });
+  }
 }
