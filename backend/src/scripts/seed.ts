@@ -596,6 +596,29 @@ function localDateOffset(deltaDays: number): string {
  * Dates follow the service's rules: start_date is 12:00 AM and end_date is
  * 11:59 PM org time on their calendar day.
  */
+async function clearPointsTransactions(tx: Prisma.TransactionClient): Promise<void> {
+  // Block redemptions and adjustments while accounting for the rows this transaction removes.
+  await tx.$executeRaw`LOCK TABLE "points_transactions" IN EXCLUSIVE MODE`;
+
+  const totals = await tx.pointsTransaction.groupBy({
+    by: ['membership_id'],
+    _sum: { amount: true },
+  });
+
+  for (const { membership_id, _sum } of totals) {
+    const amount = _sum.amount ?? 0;
+
+    if (amount !== 0) {
+      await tx.student.update({
+        where: { membership_id },
+        data: { points: { decrement: amount } },
+      });
+    }
+  }
+
+  await tx.pointsTransaction.deleteMany({});
+}
+
 async function seedRewards(tx: Prisma.TransactionClient): Promise<number> {
   const { count } = await tx.reward.createMany({
     data: [
@@ -942,6 +965,8 @@ async function main(): Promise<void> {
       await clearSessionFeedback(tx);
       await tx.session.deleteMany({});
       await tx.session_series.deleteMany({});
+      // Redemptions must be removed before rewards because their reward FK uses Restrict.
+      await clearPointsTransactions(tx);
       await tx.reward.deleteMany({});
       await seedSessions(tx);
       const points = await seedFeedback(tx);
