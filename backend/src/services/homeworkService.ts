@@ -1,5 +1,5 @@
 import { Prisma, type Homework, type PrismaClient } from '../../generated/client';
-import { StudentNotFoundError } from './sessionPointsService';
+import { StudentNotFoundError } from './sessionFeedbackService';
 
 export async function listSessionHomework(
   prisma: PrismaClient,
