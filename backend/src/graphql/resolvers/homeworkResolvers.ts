@@ -48,22 +48,6 @@ function toHomeworkError(error: unknown) {
   return error;
 }
 
-function bulkHomeworkResolver(write: typeof saveHomework) {
-  return async (
-    _parent: unknown,
-    { sessionId, assignments }: { sessionId: string; assignments: HomeworkAssignmentInput[] },
-    ctx: GraphQLContext
-  ) => {
-    const caller = requireRole(ctx.auth, staffRoles);
-    const groups = validateHomeworkAssignments(assignments);
-    try {
-      return await write(ctx.prisma, sessionId, groups, caller.userId, caller.role);
-    } catch (error) {
-      throw toHomeworkError(error);
-    }
-  };
-}
-
 export const homeworkResolvers = {
   Query: {
     sessionHomework: async (_parent: unknown, args: SessionHomeworkArgs, ctx: GraphQLContext) => {
@@ -98,8 +82,28 @@ export const homeworkResolvers = {
   },
 
   Mutation: {
-    saveHomework: bulkHomeworkResolver(saveHomework),
-    sendHomework: bulkHomeworkResolver(sendHomework),
+    saveHomework: async (
+      _parent: unknown,
+      { sessionId, assignments }: { sessionId: string; assignments: HomeworkAssignmentInput[] },
+      ctx: GraphQLContext
+    ) => {
+      const caller = requireRole(ctx.auth, staffRoles);
+      const groups = validateHomeworkAssignments(assignments);
+      try {
+        return await saveHomework(ctx.prisma, sessionId, groups, caller.userId, caller.role);
+      } catch (error) {
+        throw toHomeworkError(error);
+      }
+    },
+
+    sendHomework: async (_parent: unknown, { id }: { id: string }, ctx: GraphQLContext) => {
+      const caller = requireRole(ctx.auth, staffRoles);
+      try {
+        return await sendHomework(ctx.prisma, id, caller.role);
+      } catch (error) {
+        throw toHomeworkError(error);
+      }
+    },
 
     updateHomework: async (
       _parent: unknown,

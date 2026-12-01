@@ -119,8 +119,7 @@ async function prepareHomeworkWrite(
   tx: Prisma.TransactionClient,
   role: Role,
   sessionId: string,
-  studentIds: number[],
-  fileIds: string[]
+  studentIds: number[]
 ) {
   const [session] = await tx.$queryRaw<{ start_datetime: Date }[]>`
     SELECT "start_datetime" FROM "session" WHERE "id" = ${sessionId}::uuid FOR SHARE
@@ -133,7 +132,9 @@ async function prepareHomeworkWrite(
       'Homework can only be edited from the session date through the seventh calendar day afterward'
     );
   }
+}
 
+async function requireReadyHomeworkFiles(tx: Prisma.TransactionClient, fileIds: string[]) {
   const ids = [...new Set(fileIds)];
   if (!ids.length) return;
   const files = await tx.$queryRaw<Pick<File, 'status'>[]>`
@@ -154,31 +155,16 @@ function requirePublishedContent(content: string) {
   }
 }
 
-function matchesAssignment(
-  row: AssignmentState & Pick<Homework, 'content' | 'links'>,
-  input: UpdateHomeworkInput
-) {
-  const fileIds = new Set(input.fileIds);
-  return (
-    row.content === input.content &&
-    row.links.length === input.links.length &&
-    row.links.every((link, index) => link === input.links[index]) &&
-    row.files.length === fileIds.size &&
-    row.files.every((file) => fileIds.has(file.id))
-  );
-}
-
 async function editAssignment(
   tx: Prisma.TransactionClient,
   existing: AssignmentState,
-  { content, links, fileIds }: UpdateHomeworkInput,
-  firstPublication?: { sent_at: Date; giver: string }
+  { content, links, fileIds }: UpdateHomeworkInput
 ) {
   if (existing.sent_at !== null) requirePublishedContent(content);
 
   const saved = await tx.homework.update({
     where: { id: existing.id },
-    data: { ...firstPublication, content, links, files: { set: fileIds.map((id) => ({ id })) } },
+    data: { content, links, files: { set: fileIds.map((id) => ({ id })) } },
     include: { files: true },
   });
   await syncHomeworkFileRecipients(
@@ -190,51 +176,42 @@ async function editAssignment(
   return saved;
 }
 
-async function writeHomeworkAssignments(
+export async function saveHomework(
   prisma: PrismaClient,
   sessionId: string,
   assignments: HomeworkAssignmentInput[],
   staffId: string,
-  role: Role,
-  action: 'save' | 'send'
+  role: Role
 ) {
   return prisma.$transaction(
     async (tx) => {
       const studentIds = assignments.flatMap((group) => group.studentIds);
       const fileIds = assignments.flatMap((group) => group.fileIds);
-      await prepareHomeworkWrite(tx, role, sessionId, studentIds, fileIds);
+      await prepareHomeworkWrite(tx, role, sessionId, studentIds);
+      await requireReadyHomeworkFiles(tx, fileIds);
       const existing = await tx.homework.findMany({
         where: { session_id: sessionId, receiver: { in: studentIds } },
-        include: { files: true },
+        select: { ...assignmentState, receiver: true },
       });
       const byStudent = new Map(existing.map((row) => [row.receiver, row]));
-      const publication = action === 'send' ? { sent_at: new Date(), giver: staffId } : undefined;
       const saved = [];
       for (const group of assignments) {
-        if (publication) requirePublishedContent(group.content);
         for (const receiver of group.studentIds) {
           const row = byStudent.get(receiver);
           if (row) {
-            if (publication && row.sent_at !== null && matchesAssignment(row, group)) {
-              saved.push(row);
-              continue;
-            }
-            const firstPublication = row.sent_at === null ? publication : undefined;
-            saved.push(await editAssignment(tx, row, group, firstPublication));
+            saved.push(await editAssignment(tx, row, group));
           } else {
             const created = await tx.homework.create({
               data: {
                 session_id: sessionId,
                 receiver,
                 giver: staffId,
-                sent_at: publication?.sent_at,
                 content: group.content,
                 links: group.links,
                 files: { connect: group.fileIds.map((id) => ({ id })) },
               },
               include: { files: true },
             });
-            await syncHomeworkFileRecipients(tx, created, [], group.fileIds);
             saved.push(created);
           }
         }
@@ -245,24 +222,40 @@ async function writeHomeworkAssignments(
   );
 }
 
-export function saveHomework(
-  prisma: PrismaClient,
-  sessionId: string,
-  assignments: HomeworkAssignmentInput[],
-  staffId: string,
-  role: Role
-) {
-  return writeHomeworkAssignments(prisma, sessionId, assignments, staffId, role, 'save');
+async function getHomeworkForWrite(tx: Prisma.TransactionClient, id: string, role: Role) {
+  const target = await tx.homework.findUnique({
+    where: { id },
+    select: { session_id: true, receiver: true },
+  });
+  if (!target) throw new HomeworkReferenceNotFoundError('Homework not found');
+
+  // Read the current draft and attachments after acquiring the same locks used by saveHomework.
+  await prepareHomeworkWrite(tx, role, target.session_id, [target.receiver]);
+  const homework = await tx.homework.findUnique({ where: { id }, include: { files: true } });
+  if (!homework) throw new HomeworkReferenceNotFoundError('Homework not found');
+  return homework;
 }
 
-export function sendHomework(
-  prisma: PrismaClient,
-  sessionId: string,
-  assignments: HomeworkAssignmentInput[],
-  staffId: string,
-  role: Role
-) {
-  return writeHomeworkAssignments(prisma, sessionId, assignments, staffId, role, 'send');
+export async function sendHomework(prisma: PrismaClient, id: string, role: Role) {
+  return prisma.$transaction(
+    async (tx) => {
+      const homework = await getHomeworkForWrite(tx, id, role);
+      if (homework.sent_at !== null) return homework;
+
+      requirePublishedContent(homework.content);
+      const fileIds = homework.files.map((file) => file.id);
+      await requireReadyHomeworkFiles(tx, fileIds);
+
+      const published = await tx.homework.update({
+        where: { id },
+        data: { sent_at: new Date() },
+        include: { files: true },
+      });
+      await syncHomeworkFileRecipients(tx, published, [], fileIds);
+      return published;
+    },
+    { isolationLevel: 'ReadCommitted' }
+  );
 }
 
 export async function updateHomework(
@@ -273,15 +266,8 @@ export async function updateHomework(
 ) {
   return prisma.$transaction(
     async (tx) => {
-      const target = await tx.homework.findUnique({
-        where: { id },
-        select: { session_id: true, receiver: true },
-      });
-      if (!target) throw new HomeworkReferenceNotFoundError('Homework not found');
-
-      await prepareHomeworkWrite(tx, role, target.session_id, [target.receiver], input.fileIds);
-      const existing = await tx.homework.findUnique({ where: { id }, select: assignmentState });
-      if (!existing) throw new HomeworkReferenceNotFoundError('Homework not found');
+      const existing = await getHomeworkForWrite(tx, id, role);
+      await requireReadyHomeworkFiles(tx, input.fileIds);
       return editAssignment(tx, existing, input);
     },
     { isolationLevel: 'ReadCommitted' }
