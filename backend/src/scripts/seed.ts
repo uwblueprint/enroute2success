@@ -129,7 +129,7 @@ const authStudents = [
 
 // Unclaimed profiles used only by the full seed's ten-student homework roster.
 const homeworkStudents = Array.from({ length: 6 }, (_, index) => ({
-  membershipId: 900005 + index,
+  membershipId: 910005 + index,
   firstName: `Dev Homework ${index + 5}`,
   managerId: null,
 }));
@@ -252,7 +252,7 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
             existing.notes !== STUDENT_FIXTURE_NOTE
           ) {
             throw new SeedError(
-              'A fixture membership ID belongs to another student; auth seeding was rolled back.'
+              `Fixture membership ID ${student.membershipId} belongs to another student; auth seeding was rolled back.`
             );
           }
 
@@ -915,7 +915,7 @@ async function main(): Promise<void> {
     `✅ Session feedback fixtures ready: multi-parent students 900001/900002, 5 sessions, 5 feedback entries (1 unsent draft), and ${points} points for ${POINTS_STUDENT_ID}.`
   );
   console.log(
-    'Homework fixtures ready: roster 900001–900010, 4 assignments, and 4 local file records.'
+    'Homework fixtures ready: roster 900001–900004 and 910005–910010, 4 assignments, and 4 local file records.'
   );
 }
 

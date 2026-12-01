@@ -664,7 +664,7 @@ profiles persist. Run the full seed twice and confirm both runs restore the five
 
 ## Homework fixtures
 
-Start with a fresh disposable local `e2s_db` and run the full seed. Use membership IDs **900001 through 900010**
+Start with a fresh disposable local `e2s_db` and run the full seed. Use membership IDs **900001–900004 and 910005–910010**
 as the manual roster. The first four have the [sample logins](#student-fixtures). The other six
 start unclaimed and are created only by the full seed. Use the [feedback session IDs](#feedback-fixtures)
 for Today, Today (empty), Day 7, and Day 8. Reseed if the local date in `ORG_TIMEZONE` changes.
@@ -761,7 +761,7 @@ student, including the grant timestamp when checking retries.
 ```sql
 SELECT student_id, file_id, independently_granted, created_at
 FROM file_recipients
-WHERE student_id BETWEEN 900001 AND 900010
+WHERE student_id BETWEEN 900001 AND 900004 OR student_id BETWEEN 910005 AND 910010
 ORDER BY student_id, file_id;
 ```
 
@@ -773,7 +773,7 @@ with the assignments, then call `Publish` separately for each returned homework 
    Each `mySessionHomework` returns null and neither has a Practice grant.
 2. **Count unpublished homework.** In Today (empty), read `sent: true`. Count the roster IDs absent
    from the returned `studentId` set. Publish nonblank instructions with empty files and links to
-   900001–900009 in one group, then to 900010 separately. Repeat the read after each action.
+   900001–900004 and 910005–910009 in one group, then to 910010 separately. Repeat the read after each action.
    Expect **10 → 1 → 0** missing, ten distinct homework UUIDs, and a non-null `sentAt` on each row.
 3. **Grouped save and rollback.** In Day 7, save assignments for 900003 with Practice and 900004
    with Checklist in one request, using different instructions. Publish each UUID and confirm each
@@ -804,8 +804,8 @@ with the assignments, then call `Publish` separately for each returned homework 
 8. **Roles.** Without a bearer token, call each read and mutation with valid variables and expect
    `UNAUTHENTICATED`. With both the self-managed student and a parent token, the staff query and
    all three mutations return `FORBIDDEN`. Staff tokens get `FORBIDDEN` on both family queries.
-9. **Local edit window.** For each of coach and volunteer, save and publish for 900010 in Day 7,
-   then edit the returned row. All succeed. As admin, save for 900010 in Day 8 to obtain an edit
+9. **Local edit window.** For each of coach and volunteer, save and publish for 910010 in Day 7,
+   then edit the returned row. All succeed. As admin, save for 910010 in Day 8 to obtain an edit
    UUID. Repeat all three writes there as coach and volunteer and expect `FORBIDDEN` each time.
    As admin, publish and edit the Day 8 assignment successfully.
 
