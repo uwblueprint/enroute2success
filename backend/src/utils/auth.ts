@@ -43,3 +43,16 @@ export async function assertManagesStudent(
     });
   }
 }
+
+export async function requireManagedActiveStudentId(
+  prisma: PrismaClient,
+  caller: AuthenticatedUser | null
+): Promise<number> {
+  const { userId, activeStudentId } = requireRole(caller, [Role.STUDENT]);
+  if (activeStudentId === null) {
+    throw new GraphQLError('No active student selected', { extensions: { code: 'FORBIDDEN' } });
+  }
+
+  await assertManagesStudent(prisma, userId, activeStudentId);
+  return activeStudentId;
+}

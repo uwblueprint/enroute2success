@@ -1,12 +1,11 @@
 import { GraphQLError } from 'graphql';
-import { Role, type File, type Homework } from '../../../generated/client';
+import type { File, Homework } from '../../../generated/client';
 import {
   getSessionWithStudentHomework,
   listSessionHomework,
   listStudentHomework,
 } from '../../services/homeworkService';
-import { managesStudent } from '../../services/userService';
-import { requireRole, staffRoles } from '../../utils/auth';
+import { requireManagedActiveStudentId, requireRole, staffRoles } from '../../utils/auth';
 import type { GraphQLContext } from '../context';
 
 type SessionHomeworkArgs = {
@@ -18,18 +17,6 @@ function sessionNotFound(sessionId: string): GraphQLError {
   return new GraphQLError('Session not found', {
     extensions: { code: 'NOT_FOUND', id: sessionId },
   });
-}
-
-async function requireManagedActiveStudentId(ctx: GraphQLContext): Promise<number> {
-  const { userId, activeStudentId } = requireRole(ctx.auth, [Role.STUDENT]);
-  if (activeStudentId === null) {
-    throw new GraphQLError('No active student selected', { extensions: { code: 'FORBIDDEN' } });
-  }
-  if (!(await managesStudent(ctx.prisma, userId, activeStudentId))) {
-    throw new GraphQLError('You do not manage this student', { extensions: { code: 'FORBIDDEN' } });
-  }
-
-  return activeStudentId;
 }
 
 export const homeworkResolvers = {
@@ -46,7 +33,7 @@ export const homeworkResolvers = {
     },
 
     myHomework: async (_parent: unknown, _args: unknown, ctx: GraphQLContext) => {
-      const studentId = await requireManagedActiveStudentId(ctx);
+      const studentId = await requireManagedActiveStudentId(ctx.prisma, ctx.auth);
       return listStudentHomework(ctx.prisma, studentId);
     },
 
@@ -55,7 +42,7 @@ export const homeworkResolvers = {
       { sessionId }: { sessionId: string },
       ctx: GraphQLContext
     ) => {
-      const studentId = await requireManagedActiveStudentId(ctx);
+      const studentId = await requireManagedActiveStudentId(ctx.prisma, ctx.auth);
       const session = await getSessionWithStudentHomework(ctx.prisma, sessionId, studentId);
       if (!session) {
         throw sessionNotFound(sessionId);
