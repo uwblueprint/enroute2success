@@ -20,6 +20,46 @@ export const pointsTypeDefs = `#graphql
     createdAt: String!
   }
 
+  enum PointsHistoryKind {
+    SESSION
+    REDEMPTION
+    ADJUSTMENT
+  }
+
+  enum PointsHistoryFilter {
+    ALL
+    "Entries that added points."
+    EARNED
+    "Entries that took points away."
+    SPENT
+  }
+
+  "One change to a student's balance."
+  type PointsHistoryEntry {
+    "The session feedback ID for SESSION entries, otherwise the points transaction ID."
+    id: UUID!
+    kind: PointsHistoryKind!
+    "Positive for points earned, negative for points spent or taken away."
+    amount: Int!
+    "ISO 8601. The session's start for SESSION entries, otherwise when the redemption or adjustment happened."
+    occurredAt: String!
+    "SESSION entries only."
+    sessionId: UUID
+    "SESSION entries only."
+    sessionName: String
+    "REDEMPTION entries only."
+    rewardId: UUID
+    "REDEMPTION entries only."
+    rewardTitle: String
+    "ADJUSTMENT entries only, and only if staff left one."
+    note: String
+  }
+
+  extend type Query {
+    "Everything that changed a student's balance, newest first: points from sent session feedback, reward redemptions, and staff adjustments. Session feedback worth 0 points and feedback for draft sessions are left out. Staff can view any student; students and parents can only view students they manage."
+    studentPointsHistory(studentId: Int!, filter: PointsHistoryFilter = ALL): [PointsHistoryEntry!]!
+  }
+
   type AdjustStudentPointsPayload {
     transaction: PointsTransaction!
     "The student, with their new balance in points."
