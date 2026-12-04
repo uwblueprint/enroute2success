@@ -18,8 +18,8 @@ import {
 import type { SessionPointsInput } from '../../services/sessionFeedbackService';
 import { allRoles, assertManagesStudent, requireRole, staffRoles } from '../../utils/auth';
 import {
-  validateFeedbackLinks,
-  validateFeedbackText,
+  validateContent,
+  validateLinks,
   validatePositiveInt,
   validateSessionPoints,
 } from '../../utils/validation';
@@ -129,9 +129,9 @@ export const sessionFeedbackResolvers = {
       const caller = requireRole(ctx.auth, staffRoles);
       const { sessionId, points } = args.input;
       const studentId = validatePositiveInt(args.input.studentId, 'studentId');
-      const text = validateFeedbackText(args.input.text);
+      const text = validateContent(args.input.text, 'text');
       validateSessionPoints(points);
-      const links = validateFeedbackLinks(args.input.links);
+      const links = validateLinks(args.input.links);
 
       try {
         return await saveSessionFeedback(

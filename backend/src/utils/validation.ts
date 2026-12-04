@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import type { HomeworkAssignmentInput, UpdateHomeworkInput } from '../services/homeworkService';
 import type { SessionPointsInput } from '../services/sessionFeedbackService';
 import type { StudentInput } from '../services/userService';
 import { currentLocalDate, isValidLocalDate } from './datetime';
@@ -12,9 +13,9 @@ const PASSWORD_MAX_LENGTH = 128;
 const PHONE_MIN_LENGTH = 7;
 const PHONE_MAX_LENGTH = 20;
 const EARLIEST_BIRTH_DATE = '1900-01-01';
-const FEEDBACK_TEXT_MAX_LENGTH = 5000;
-const FEEDBACK_LINK_MAX_LENGTH = 2048;
-const FEEDBACK_LINKS_MAX_COUNT = 10;
+const CONTENT_MAX_LENGTH = 5000;
+const LINK_MAX_LENGTH = 2048;
+const LINKS_MAX_COUNT = 10;
 
 export function badUserInput(message: string, field: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT', field } });
@@ -166,9 +167,9 @@ export function validatePersonName(value: string, field: string): string {
   return validateText(value, field, NAME_MAX_LENGTH);
 }
 
-// Feedback text can be empty, e.g. when a coach only awards points.
-export function validateFeedbackText(value: string): string {
-  return validateOptionalText(value, 'text', FEEDBACK_TEXT_MAX_LENGTH) ?? '';
+// Feedback can contain only points, and homework drafts can have blank instructions.
+export function validateContent(value: string, field: string): string {
+  return validateOptionalText(value, field, CONTENT_MAX_LENGTH) ?? '';
 }
 
 export function validateSessionPoints(points: SessionPointsInput): void {
@@ -179,13 +180,13 @@ export function validateSessionPoints(points: SessionPointsInput): void {
   }
 }
 
-export function validateFeedbackLinks(links: string[]): string[] {
-  if (links.length > FEEDBACK_LINKS_MAX_COUNT) {
-    throw badUserInput(`links can have at most ${FEEDBACK_LINKS_MAX_COUNT} entries`, 'links');
+export function validateLinks(links: string[], { requireProtocolPrefix = false } = {}): string[] {
+  if (links.length > LINKS_MAX_COUNT) {
+    throw badUserInput(`links can have at most ${LINKS_MAX_COUNT} entries`, 'links');
   }
 
   return links.map((link) => {
-    const trimmed = validateText(link, 'links', FEEDBACK_LINK_MAX_LENGTH);
+    const trimmed = validateText(link, 'links', LINK_MAX_LENGTH);
     let url: URL;
 
     try {
@@ -194,10 +195,40 @@ export function validateFeedbackLinks(links: string[]): string[] {
       throw badUserInput(`links must be valid URLs: ${trimmed}`, 'links');
     }
 
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    if (
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      (requireProtocolPrefix && !/^https?:\/\//i.test(trimmed))
+    ) {
       throw badUserInput(`links must start with http:// or https://: ${trimmed}`, 'links');
     }
 
     return trimmed;
+  });
+}
+
+export function validateHomeworkInput(input: UpdateHomeworkInput): UpdateHomeworkInput {
+  return {
+    content: validateContent(input.content, 'content'),
+    links: validateLinks(input.links, { requireProtocolPrefix: true }),
+    fileIds: [...new Set(input.fileIds.map((id) => id.toLowerCase()))],
+  };
+}
+
+export function validateHomeworkAssignments(
+  assignments: HomeworkAssignmentInput[]
+): HomeworkAssignmentInput[] {
+  if (!assignments.length) {
+    throw badUserInput('Provide at least one assignment group', 'assignments');
+  }
+  const seen = new Set<number>();
+  return assignments.map((group) => {
+    if (!group.studentIds.length) {
+      throw badUserInput('Select at least one student per group', 'studentIds');
+    }
+    for (const id of group.studentIds) {
+      if (seen.has(id)) throw badUserInput('Select each student only once', 'studentIds');
+      seen.add(id);
+    }
+    return { ...validateHomeworkInput(group), studentIds: group.studentIds };
   });
 }
