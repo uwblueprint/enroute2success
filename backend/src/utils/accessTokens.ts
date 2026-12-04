@@ -18,11 +18,15 @@ function isRole(value: unknown): value is Role {
 }
 
 export function generateAccessToken(user: AuthenticatedUser): string {
-  return jwt.sign({ role: user.role, activeStudentId: user.activeStudentId }, signingKey, {
-    algorithm: 'HS256',
-    subject: user.userId,
-    expiresIn: 15 * 60,
-  });
+  return jwt.sign(
+    {
+      role: user.role,
+      activeStudentId: user.activeStudentId,
+      credentialVersion: user.credentialVersion,
+    },
+    signingKey,
+    { algorithm: 'HS256', subject: user.userId, expiresIn: 15 * 60 }
+  );
 }
 
 export function verifyAccessToken(token: string): AuthenticatedUser | null {
@@ -54,7 +58,23 @@ export function verifyAccessToken(token: string): AuthenticatedUser | null {
       throw new Error('Invalid active-student claim');
     }
 
-    return { userId: payload.sub, role, activeStudentId };
+    const credentialVersion: unknown = payload.credentialVersion;
+
+    if (
+      credentialVersion !== undefined &&
+      (typeof credentialVersion !== 'number' ||
+        !Number.isSafeInteger(credentialVersion) ||
+        credentialVersion < 0)
+    ) {
+      throw new Error('Invalid credential-version claim');
+    }
+
+    return {
+      userId: payload.sub,
+      role,
+      activeStudentId,
+      credentialVersion: credentialVersion ?? 0,
+    };
   } catch {
     return null;
   }

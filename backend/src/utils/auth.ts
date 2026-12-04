@@ -11,6 +11,7 @@ export interface AuthenticatedUser {
   userId: string;
   role: Role;
   activeStudentId: number | null;
+  credentialVersion: number;
 }
 
 export function requireRole(

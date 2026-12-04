@@ -229,7 +229,7 @@ export const userResolvers = {
     ) => {
       const caller = requireRole(ctx.auth, [PrismaRole.STUDENT]);
       const membershipId = validatePositiveInt(args.membershipId, 'membershipId');
-      const payload = await selectActiveStudent(ctx.prisma, caller.userId, membershipId);
+      const payload = await selectActiveStudent(ctx.prisma, caller, membershipId);
 
       if (!payload) {
         throw new GraphQLError('You do not manage this student', {
@@ -237,12 +237,7 @@ export const userResolvers = {
         });
       }
 
-      await persistActiveStudent(
-        ctx.prisma,
-        caller.userId,
-        ctx.req.cookies?.refresh_token,
-        membershipId
-      );
+      await persistActiveStudent(ctx.prisma, caller, ctx.req.cookies?.refresh_token, membershipId);
 
       return payload;
     },
@@ -256,7 +251,7 @@ export const userResolvers = {
 
       const student = validateStudentInput(args.student);
 
-      const payload = await createManagedStudent(ctx.prisma, caller.userId, student);
+      const payload = await createManagedStudent(ctx.prisma, caller, student);
 
       if (!payload) {
         throw new GraphQLError('Unable to add a student for this account', {
@@ -267,7 +262,7 @@ export const userResolvers = {
       if (payload.activeStudent) {
         await persistActiveStudent(
           ctx.prisma,
-          caller.userId,
+          caller,
           ctx.req.cookies?.refresh_token,
           payload.activeStudent.membership_id
         );
