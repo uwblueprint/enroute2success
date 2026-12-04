@@ -262,9 +262,10 @@ model File {
 
 // A file with zero rows here is staff-only.
 model FileRecipient {
-  file_id    String   @db.Uuid
-  student_id Int
-  created_at DateTime @default(now()) @db.Timestamp(6)
+  file_id               String   @db.Uuid
+  student_id            Int
+  created_at            DateTime @default(now()) @db.Timestamp(6)
+  independently_granted Boolean  @default(true)
 
   file    File    @relation(fields: [file_id], references: [id], onDelete: Cascade)
   student Student @relation(fields: [student_id], references: [membership_id], onDelete: Restrict)

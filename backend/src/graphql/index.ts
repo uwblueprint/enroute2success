@@ -4,11 +4,13 @@ import type { GraphQLContext } from './context';
 import { adminResolvers } from './resolvers/adminResolvers';
 import { announcementResolvers } from './resolvers/announcementResolvers';
 import { sessionFeedbackResolvers } from './resolvers/sessionFeedbackResolvers';
+import { homeworkResolvers } from './resolvers/homeworkResolvers';
 import { sessionResolvers } from './resolvers/sessionResolvers';
 import { userResolvers } from './resolvers/userResolvers';
 import { adminTypeDefs } from './types/adminTypes';
 import { announcementTypeDefs } from './types/announcementTypes';
 import { fileTypeDefs } from './types/fileTypes';
+import { homeworkTypeDefs } from './types/homeworkTypes';
 import { sessionFeedbackTypeDefs } from './types/sessionFeedbackTypes';
 import { sessionTypeDefs } from './types/sessionTypes';
 import { userTypeDefs } from './types/userTypes';
@@ -60,6 +62,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     sessionTypeDefs,
     announcementTypeDefs,
     fileTypeDefs,
+    homeworkTypeDefs,
     sessionFeedbackTypeDefs,
     adminTypeDefs,
   ],
@@ -69,6 +72,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     sessionResolvers,
     announcementResolvers,
     sessionFeedbackResolvers,
+    homeworkResolvers,
     adminResolvers,
   ],
 });

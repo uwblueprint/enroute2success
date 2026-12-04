@@ -1,0 +1,39 @@
+export const homeworkTypeDefs = `#graphql
+  type Homework {
+    id: UUID!
+    sessionId: UUID!
+    studentId: Int!
+    giverId: UUID!
+    content: String!
+    files: [File!]!
+    links: [String!]!
+    "ISO 8601. Null while the homework is a draft that students and parents can't see."
+    sentAt: String
+    createdAt: String!
+    updatedAt: String!
+  }
+
+  input HomeworkAssignmentInput {
+    studentIds: [Int!]!
+    content: String!
+    fileIds: [UUID!]!
+    links: [String!]!
+  }
+
+  input UpdateHomeworkInput {
+    content: String!
+    fileIds: [UUID!]!
+    links: [String!]!
+  }
+
+  extend type Query {
+    "Staff only. Omit sent for all homework or filter by draft (false) or published (true)."
+    sessionHomework(sessionId: UUID!, sent: Boolean): [Homework!]!
+
+    "Parent/Student only. Published homework for the active student, newest session first."
+    myHomework: [Homework!]!
+
+    "Parent/Student only. Published homework for the active student, or null. Draft or missing sessions return NOT_FOUND."
+    mySessionHomework(sessionId: UUID!): Homework
+  }
+`;
