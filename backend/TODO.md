@@ -87,6 +87,19 @@ separate from session feedback (its own reads and writes).
       points were awarded" but shows "Total 7 of 10 points", and the attendance text says "Staff
       marked Jordan as present."
 
+## Points & rewards
+
+Design: students see the reward catalog, their available balance, and a history of points earned
+and spent. Students redeem instantly; staff hand over the item in person.
+
+- [ ] **Reward images (files team).** `rewards.image_id` is an FK to `files` (`Restrict`), and
+      `createReward` / `updateReward` accept an `imageId` for a finished upload. Students can't
+      download it yet: the files service only lets staff, the uploader, or a recipient's manager
+      read a file. Reward images need to be readable by every signed-in user, and the files
+      service's `isFileAttached` should count `rewards.image_id` so attached images can't be deleted.
+- [ ] **Admin reward screens.** Not designed yet. `createReward` / `updateReward` cover add, edit
+      and archive.
+
 ## Admin
 
 - [ ] **Send invite emails instead of admin-set passwords.** `createUser` has the admin type the
