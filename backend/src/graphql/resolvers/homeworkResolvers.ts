@@ -8,6 +8,7 @@ import {
   listSessionHomework,
   listStudentHomework,
   saveHomework,
+  sendHomework,
   updateHomework,
   type HomeworkAssignmentInput,
   type UpdateHomeworkInput,
@@ -90,6 +91,15 @@ export const homeworkResolvers = {
       const groups = validateHomeworkAssignments(assignments);
       try {
         return await saveHomework(ctx.prisma, sessionId, groups, caller.userId, caller.role);
+      } catch (error) {
+        throw toHomeworkError(error);
+      }
+    },
+
+    sendHomework: async (_parent: unknown, { id }: { id: string }, ctx: GraphQLContext) => {
+      const caller = requireRole(ctx.auth, staffRoles);
+      try {
+        return await sendHomework(ctx.prisma, id, caller.role);
       } catch (error) {
         throw toHomeworkError(error);
       }
