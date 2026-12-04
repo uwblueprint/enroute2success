@@ -25,6 +25,13 @@ enum session_status {
   cancelled
 }
 
+enum PointsTransactionKind {
+  REDEMPTION @map("redemption")
+  ADJUSTMENT @map("adjustment")
+
+  @@map("points_transaction_kind")
+}
+
 enum Role {
   ADMIN     @map("admin")
   COACH     @map("coach")
@@ -95,11 +102,12 @@ model User {
   // A user may or may not have a staff record.
   staff StaffUsers?
 
-  refreshTokens      refresh_tokens[]
-  announcements      Announcements[]
-  students           Student[]
-  accountSetupTokens AccountSetupToken[]
-  files              File[]
+  refreshTokens       refresh_tokens[]
+  announcements       Announcements[]
+  students            Student[]
+  accountSetupTokens  AccountSetupToken[]
+  files               File[]
+  points_transactions PointsTransaction[]
 
   @@map("users")
 }
@@ -117,10 +125,11 @@ model Student {
   created_at     DateTime @default(now()) @db.Timestamp(6)
   updated_at     DateTime @default(now()) @updatedAt @db.Timestamp(6)
 
-  manager          User?             @relation(fields: [manager_id], references: [id], onDelete: SetNull)
-  session_feedback SessionFeedback[]
-  homework         Homework[]
-  fileRecipients   FileRecipient[]
+  manager             User?               @relation(fields: [manager_id], references: [id], onDelete: SetNull)
+  session_feedback    SessionFeedback[]
+  homework            Homework[]
+  fileRecipients      FileRecipient[]
+  points_transactions PointsTransaction[]
 
   @@index([manager_id])
   @@map("students")
@@ -226,10 +235,37 @@ model Reward {
   created_at       DateTime  @default(now()) @db.Timestamp(6)
   updated_at       DateTime  @updatedAt @db.Timestamp(6)
 
-  image File? @relation(fields: [image_id], references: [id], onDelete: Restrict)
+  image       File?               @relation(fields: [image_id], references: [id], onDelete: Restrict)
+  redemptions PointsTransaction[]
 
   @@index([image_id])
   @@map("rewards")
+}
+
+// Points changes that don't come from session feedback: reward redemptions and staff adjustments.
+// Sent session_feedback rows plus these rows make up a student's points history, and their sum is
+// Student.points.
+model PointsTransaction {
+  id            String                @id @default(uuid()) @db.Uuid
+  membership_id Int
+  kind          PointsTransactionKind
+  // Negative for redemptions; either sign for adjustments, never 0.
+  amount        Int
+  // Set for redemptions only.
+  reward_id     String?               @db.Uuid
+  note          String?
+  // The student or parent who redeemed, or the staff member who made the adjustment.
+  created_by    String                @db.Uuid
+  created_at    DateTime              @default(now()) @db.Timestamp(6)
+
+  student Student @relation(fields: [membership_id], references: [membership_id], onDelete: Cascade)
+  reward  Reward? @relation(fields: [reward_id], references: [id], onDelete: Restrict)
+  creator User    @relation(fields: [created_by], references: [id], onDelete: Restrict)
+
+  @@index([membership_id, created_at])
+  @@index([reward_id, membership_id])
+  @@index([created_by])
+  @@map("points_transactions")
 }
 
 model refresh_tokens {

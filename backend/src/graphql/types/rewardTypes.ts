@@ -12,6 +12,8 @@ export const rewardTypeDefs = `#graphql
     redemptionLimit: Int
     "Most times this reward can be redeemed across all students, or null for no limit."
     stockLimit: Int
+    "How many more can be redeemed across all students, or null if there's no stock limit."
+    stockRemaining: Int
     "ISO 8601. Archived rewards are hidden from students."
     archivedAt: String
     "ISO 8601"
@@ -49,7 +51,16 @@ export const rewardTypeDefs = `#graphql
     rewards(includeArchived: Boolean = false): [Reward!]!
   }
 
+  type RedeemRewardPayload {
+    transaction: PointsTransaction!
+    "The student, with their new balance in points."
+    student: Student!
+  }
+
   extend type Mutation {
+    "Spend a student's points on a reward right away. Students and parents can redeem for students they manage; staff can redeem for any student. Fails with INSUFFICIENT_POINTS, REDEMPTION_LIMIT_REACHED or OUT_OF_STOCK, or NOT_FOUND for a missing or archived reward or student."
+    redeemReward(rewardId: UUID!, studentId: Int!): RedeemRewardPayload!
+
     "Admin only."
     createReward(input: CreateRewardInput!): Reward!
 
