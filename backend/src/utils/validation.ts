@@ -18,6 +18,7 @@ const LINK_MAX_LENGTH = 2048;
 const LINKS_MAX_COUNT = 10;
 const REWARD_TITLE_MAX_LENGTH = 100;
 const REWARD_DESCRIPTION_MAX_LENGTH = 1000;
+const POINTS_NOTE_MAX_LENGTH = 500;
 
 export function badUserInput(message: string, field: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT', field } });
@@ -245,4 +246,16 @@ export function validateRewardTitle(value: string): string {
 
 export function validateRewardDescription(value: string | null): string | null {
   return validateOptionalText(value, 'description', REWARD_DESCRIPTION_MAX_LENGTH);
+}
+
+export function validatePointsAdjustment(amount: number): number {
+  if (!Number.isInteger(amount) || amount === 0) {
+    throw badUserInput('amount must be a non-zero integer', 'amount');
+  }
+
+  return amount;
+}
+
+export function validatePointsNote(value: string | null): string | null {
+  return validateOptionalText(value, 'note', POINTS_NOTE_MAX_LENGTH);
 }
