@@ -534,7 +534,6 @@ export async function rotateRefreshToken(
         },
       });
 
-      // A password change can revoke an older token without making it a replay.
       if (!storedToken || storedToken.credential_version !== storedToken.user.credential_version) {
         return null;
       }
