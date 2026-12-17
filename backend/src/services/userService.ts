@@ -9,14 +9,14 @@ import {
   getAccountSetupUrl,
   hashAccountSetupToken,
 } from '../utils/accountSetupTokens';
-import { hashAuthToken } from '../utils/authTokens';
+import { generateAuthToken, hashAuthToken } from '../utils/authTokens';
 import { hashPassword, verifyPassword } from '../utils/passwords';
 import {
   generateRefreshToken,
   getRefreshTokenExpiry,
   hashRefreshToken,
 } from '../utils/refreshTokens';
-import { sendSetPasswordEmail } from './emailService';
+import { schedulePasswordResetEmail, sendSetPasswordEmail } from './emailService';
 
 // A database user with their staff relation loaded.
 // The staff relation can be null.
@@ -667,6 +667,94 @@ export async function updatePasswordInTransaction(
     },
     data: { revoked_at: now },
   });
+}
+
+const RESET_REQUEST_LIMIT = 10;
+const RESET_REQUEST_WINDOW_MS = 15 * 60 * 1000;
+const RESET_DELIVERIES_PER_HOUR = 3;
+const HOUR_MS = 60 * 60 * 1000;
+const resetRequests = new Map<string, number>();
+
+// Count each attempt for 15 minutes, including requests for unknown accounts.
+function allowResetRequest(ip: string): boolean {
+  const count = resetRequests.get(ip) ?? 0;
+  if (count >= RESET_REQUEST_LIMIT) {
+    return false;
+  }
+
+  resetRequests.set(ip, count + 1);
+  setTimeout(() => {
+    const remaining = resetRequests.get(ip)! - 1;
+    if (remaining === 0) {
+      resetRequests.delete(ip);
+    } else {
+      resetRequests.set(ip, remaining);
+    }
+  }, RESET_REQUEST_WINDOW_MS).unref();
+  return true;
+}
+
+export async function requestPasswordReset(
+  prisma: PrismaClient,
+  input: { email: string } | { membershipId: number },
+  requesterIp: string
+): Promise<void> {
+  if (!allowResetRequest(requesterIp)) {
+    return;
+  }
+
+  // User.students is the inverse of Student.manager used by loginStudent.
+  const lookup =
+    'email' in input
+      ? { email: input.email }
+      : { students: { some: { membership_id: input.membershipId } } };
+  const account = await prisma.user.findFirst({
+    where: { ...lookup, deactivated_at: null },
+    select: { id: true },
+  });
+  if (!account) {
+    return;
+  }
+
+  const delivery = await prisma.$transaction(
+    async (tx) => {
+      // Recheck eligibility and serialize the cap across all identifiers for this user.
+      await lockUser(tx, account.id);
+      const user = await tx.user.findUnique({
+        where: { id: account.id, ...lookup, deactivated_at: null },
+        select: { email: true },
+      });
+      if (!user) {
+        return null;
+      }
+
+      const now = new Date();
+      const type = AuthTokenType.PASSWORD_RESET;
+      const attempts = await tx.authToken.count({
+        where: { user_id: account.id, type, created_at: { gt: new Date(now.getTime() - HOUR_MS) } },
+      });
+      if (attempts >= RESET_DELIVERIES_PER_HOUR) {
+        return null;
+      }
+
+      const rawToken = generateAuthToken();
+      await tx.authToken.create({
+        data: {
+          user_id: account.id,
+          type,
+          token_hash: hashAuthToken(rawToken),
+          created_at: now,
+          expires_at: new Date(now.getTime() + HOUR_MS),
+        },
+      });
+      return { email: user.email, rawToken };
+    },
+    { isolationLevel: 'ReadCommitted' }
+  );
+
+  if (delivery) {
+    schedulePasswordResetEmail(delivery.email, delivery.rawToken);
+  }
 }
 
 export async function resetPassword(

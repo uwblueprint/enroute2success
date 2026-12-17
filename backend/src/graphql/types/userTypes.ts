@@ -47,6 +47,11 @@ export const userTypeDefs = `#graphql
     password: String!
   }
 
+  input RequestPasswordResetInput {
+    email: String
+    membershipId: Int
+  }
+
   type AuthPayload {
     accessToken: String!
     user: User!
@@ -87,6 +92,8 @@ export const userTypeDefs = `#graphql
     refreshAccessToken: AuthPayload!
 
     logout: Boolean!
+
+    requestPasswordReset(input: RequestPasswordResetInput!): Boolean!
 
     resetPassword(token: String!, newPassword: String!): Boolean!
 

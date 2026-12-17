@@ -387,6 +387,26 @@ Call `schedulePasswordResetEmail(to, rawToken)` after committing the reset token
 immediately and logs a generic failure if delivery fails. Delivery runs in the backend process,
 so pending emails can be lost if it stops.
 
+### Request a password reset
+
+Send exactly one field without signing in. Both examples target the same seeded parent account.
+
+```graphql
+mutation RequestByEmail {
+  requestPasswordReset(input: { email: "parent.multi@e2s.test" })
+}
+
+mutation RequestByMembership {
+  requestPasswordReset(input: { membershipId: 900001 })
+}
+```
+
+The mutation returns `true` for every valid request, including unknown or deactivated accounts,
+unmanaged students, throttled requests and delivery failures. Invalid input returns `BAD_USER_INPUT`.
+
+Each backend process accepts up to 10 requests per IP in 15 minutes across both methods. PostgreSQL
+limits each account to 3 delivery attempts per hour across its email and all managed membership IDs.
+
 ## Create another managed student
 
 Use a student or parent token to create an additional profile.
