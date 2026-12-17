@@ -9,6 +9,7 @@ import { expressMiddleware } from '@as-integrations/express5';
 import { schema } from './graphql';
 import { createContext, type GraphQLContext } from './graphql/context';
 import { prisma } from './prisma';
+import { startFileCleanup } from './services/fileCleanup';
 import { getAccountSetupBaseUrl } from './utils/accountSetupTokens';
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -57,8 +58,11 @@ async function main() {
   console.log(`🚀 Backend ready at http://localhost:${PORT}`);
   console.log(`🚀 GraphQL endpoint: http://localhost:${PORT}/graphql`);
 
+  const stopFileCleanup = startFileCleanup(prisma);
+
   const shutdown = async () => {
     console.log('Shutting down...');
+    stopFileCleanup();
     await prisma.$disconnect();
     httpServer.close(() => process.exit(0));
   };

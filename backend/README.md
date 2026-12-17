@@ -603,3 +603,54 @@ Day 8, and Future pairs are initially empty. For timing updates, use A's seeded 
 
 Enrollment and staff-to-session assignment are still the ticket's explicit TODOs. Any existing student
 and session pair is currently accepted, subject to staff authorization, uniqueness, and timing rules.
+
+## File uploads (AWS S3)
+
+Files go from the browser straight to S3 with a presigned POST; the API only issues the URL and
+verifies the result (`requestFileUpload` → POST to S3 → `confirmFileUpload`). All S3 calls live in
+`src/utils/storage.ts`. Set these in `backend/.env`:
+
+```sh
+S3_BUCKET=<bucket name>
+AWS_REGION=<bucket region>
+# Locally only; deployed environments should use an IAM role.
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+```
+
+Bucket setup: block all public access, and add a CORS rule allowing `POST` from the frontend
+origin (`CORS_ORIGIN`). The backend's IAM identity needs `s3:PutObject`, `s3:GetObject` and
+`s3:DeleteObject` on both `arn:aws:s3:::<bucket>/uploads/*` and `arn:aws:s3:::<bucket>/files/*`.
+
+Objects live under two prefixes:
+
+- `uploads/<file id>`: where the browser's presigned POST writes. The POST URL works for 5 minutes
+  and cannot be revoked.
+- `files/<random id>`: the confirmed copy. `confirmFileUpload` checks the upload's size, its
+  Content-Type, and its first bytes against the declared type (so an `.exe` sent as
+  `application/pdf` is rejected). It then copies that exact version (pinned by ETag) here. No
+  presigned URL can write to this prefix, so a later POST cannot change a confirmed file.
+
+Storage deletes are queued in the `storage_deletions` table in the same transaction that removes
+the database record, then attempted right away. Upload keys are deleted 10 minutes after their
+POST URL expires, which also catches a re-upload after a delete or a failed confirmation. A cleanup
+job runs in the server every 15 minutes. It retries failed deletes with backoff, logging each
+failure, and it removes `pending` files that were not confirmed within an hour of their URL
+expiring. The job does not start when `S3_BUCKET` or `AWS_REGION` is missing. Queued deletes that
+keep failing are visible in `storage_deletions` (`attempts`, `last_error`). As a backstop, you can
+also add a bucket lifecycle rule that expires objects under `uploads/` after 1 day.
+
+Limits (constants in `src/services/fileService.ts` and `src/graphql/resolvers/fileResolvers.ts`):
+
+| Limit                                 | Value                | Error code          |
+| ------------------------------------- | -------------------- | ------------------- |
+| File size                             | 10 MB                | `BAD_USER_INPUT`    |
+| Uploads in progress per user          | 5                    | `QUOTA_EXCEEDED`    |
+| Stored bytes per user (incl. pending) | 500 MB               | `QUOTA_EXCEEDED`    |
+| `requestFileUpload` per user          | 30/hour per instance | `TOO_MANY_REQUESTS` |
+| `confirmFileUpload` per user          | 60/hour per instance | `TOO_MANY_REQUESTS` |
+
+Accepted types: PDF, JPEG, PNG, GIF, WebP, UTF-8 plain text and `.docx`. Legacy `.doc` is refused
+because it can carry macros. Filenames have control and bidi-override characters (e.g. U+202E)
+removed, and downloads always end in an extension of the verified type (`report.exe` stored as a
+PDF downloads as `report.exe.pdf`).

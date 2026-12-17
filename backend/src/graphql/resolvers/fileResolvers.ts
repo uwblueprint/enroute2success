@@ -10,6 +10,7 @@ import {
   FileInUseError,
   FileNotFoundError,
   FileNotReadyError,
+  FileQuotaError,
   FileUploadError,
   FileValidationError,
   generateURL,
@@ -17,8 +18,14 @@ import {
   requireFileAccess,
 } from '../../services/fileService';
 import { allRoles, requireRole } from '../../utils/auth';
+import { createRateLimiter, RateLimitError } from '../../utils/rateLimit';
 import { StorageConfigError } from '../../utils/storage';
 import { badUserInput, validatePositiveInt, validateText } from '../../utils/validation';
+
+const HOUR_MS = 60 * 60 * 1000;
+// Per user and server instance. Confirming costs several storage requests, hence a limit too.
+const uploadRequestLimiter = createRateLimiter({ limit: 30, windowMs: HOUR_MS });
+const confirmLimiter = createRateLimiter({ limit: 60, windowMs: HOUR_MS });
 
 type FileIdArgs = {
   id: string;
@@ -78,6 +85,16 @@ function toGraphQLError(error: unknown, id?: string): unknown {
     return new GraphQLError(error.message, { extensions: { code: 'CONFLICT' } });
   }
 
+  if (error instanceof FileQuotaError) {
+    return new GraphQLError(error.message, { extensions: { code: 'QUOTA_EXCEEDED' } });
+  }
+
+  if (error instanceof RateLimitError) {
+    return new GraphQLError(error.message, {
+      extensions: { code: 'TOO_MANY_REQUESTS', retryAfterSeconds: error.retryAfterSeconds },
+    });
+  }
+
   if (error instanceof StorageConfigError) {
     console.error('[files]', error.message);
     return new GraphQLError('File storage is unavailable', {
@@ -114,6 +131,7 @@ export const fileResolvers = {
       const input = validateFileInput(args.input);
 
       try {
+        uploadRequestLimiter.consume(caller.userId);
         const upload = await createPendingFile(ctx.prisma, caller.userId, input);
 
         return {
@@ -140,6 +158,7 @@ export const fileResolvers = {
       const caller = requireRole(ctx.auth, allRoles);
 
       try {
+        confirmLimiter.consume(caller.userId);
         return await confirmUpload(ctx.prisma, caller.userId, args.fileId);
       } catch (error) {
         throw toGraphQLError(error, args.fileId);

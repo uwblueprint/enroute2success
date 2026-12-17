@@ -21,6 +21,9 @@
   "dependencies": {
     "@apollo/server": "^5.5.1",
     "@as-integrations/express5": "^1.1.2",
+    "@aws-sdk/client-s3": "^3.1177.0",
+    "@aws-sdk/s3-presigned-post": "^3.1177.0",
+    "@aws-sdk/s3-request-presigner": "^3.1177.0",
     "@graphql-tools/schema": "^10.1.5",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",

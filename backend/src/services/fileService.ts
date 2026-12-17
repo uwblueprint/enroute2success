@@ -1,31 +1,57 @@
 // File records and permissions. Provider (S3) calls are delegated to ../utils/storage.
+//
+// Lifecycle:
+//   1. requestFileUpload: a `pending` row and a presigned POST to `uploads/<file id>`.
+//   2. The browser POSTs the file to S3.
+//   3. confirmFileUpload: checks size, type and content, then copies the object to
+//      `files/<random id>`, which no presigned URL can write to, and marks the row `ready`.
+// Objects are never deleted without first being queued in `storage_deletions`, and upload keys
+// are only deleted after their POST URL has expired (see storageDeletionService and
+// fileCleanup). Pending rows that are never confirmed are removed by `removeAbandonedUploads`.
 
 import { randomUUID } from 'node:crypto';
 import { Prisma, Role } from '../../generated/client';
 import type { File, PrismaClient } from '../../generated/client';
 import { staffRoles, type AuthenticatedUser } from '../utils/auth';
 import {
+  ALLOWED_MIME_TYPES,
+  downloadNameFor,
+  matchesFileSignature,
+  SIGNATURE_BYTES,
+  stripUnsafeNameCharacters,
+} from '../utils/fileTypes';
+import {
+  copyObject,
   createDownloadUrl,
   createUploadTarget,
-  deleteObject,
   getObjectInfo,
+  readObjectStart,
+  StorageObjectChangedError,
 } from '../utils/storage';
+import {
+  queueStorageDeletions,
+  tryDeleteNow,
+  type StorageDeletionRequest,
+} from './storageDeletionService';
+
+export { ALLOWED_MIME_TYPES };
 
 export const FILE_NAME_MAX_LENGTH = 255;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const ALLOWED_MIME_TYPES: ReadonlySet<string> = new Set([
-  'application/pdf',
-  'image/jpeg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-  'text/plain',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-]);
+
+// Per-user limits. Pending uploads count toward stored bytes at their declared size.
+export const MAX_PENDING_UPLOADS_PER_USER = 5;
+export const MAX_STORED_BYTES_PER_USER = 500 * 1024 * 1024;
 
 const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
+// A POST that starts just before its URL expires can still be arriving afterwards, so upload
+// keys are deleted only this long after expiry.
+const UPLOAD_GRACE_MS = 10 * 60 * 1000;
+// A pending file is abandoned this long after its upload URL expired. Until then the client can
+// still confirm it.
+const ABANDONED_AFTER_MS = 60 * 60 * 1000;
+const ABANDONED_BATCH_SIZE = 100;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Works with the normal client or a transaction client, so feature tickets can call
@@ -64,6 +90,13 @@ export class FileNotReadyError extends Error {
   }
 }
 
+export class FileQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FileQuotaError';
+  }
+}
+
 export class FileInUseError extends Error {
   constructor() {
     super('This file is attached to other records and cannot be deleted or reused');
@@ -78,10 +111,17 @@ export type PendingFileUpload = {
   expiresAt: Date;
 };
 
+// The key the browser uploads to. Derived from the file ID, so it is known even after the
+// row's `storage_key` moves to the confirmed copy.
+export function uploadKeyFor(fileId: string): string {
+  return `uploads/${fileId}`;
+}
+
 // Step 1 of the upload flow. Callers validate the input against the limits first (see
 // fileResolvers). Creates a `pending` record owned by the uploader and returns a
 // presigned POST target. S3 itself rejects bodies that are empty, larger than `sizeBytes`, or
-// sent with a different Content-Type.
+// sent with a different Content-Type. Throws `FileQuotaError` when the uploader is over a
+// per-user limit.
 export async function createPendingFile(
   prisma: Db,
   uploaderId: string,
@@ -93,8 +133,9 @@ export async function createPendingFile(
 
   // The key is random and never contains the user's filename.
   const id = randomUUID();
-  const storageKey = `files/${id}`;
+  const storageKey = uploadKeyFor(id);
 
+  // Signed before the transaction so credential lookups don't hold the uploader lock.
   const target = await createUploadTarget({
     key: storageKey,
     contentType: mimeType,
@@ -102,22 +143,29 @@ export async function createPendingFile(
     expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
   });
 
-  const file = await prisma.file.create({
-    data: {
-      id,
-      original_name: originalName,
-      mime_type: mimeType,
-      size_bytes: sizeBytes,
-      storage_key: storageKey,
-      uploader_id: uploaderId,
-    },
+  const file = await withUploaderLock(prisma, uploaderId, async (tx) => {
+    await assertWithinQuota(tx, uploaderId, sizeBytes);
+
+    return tx.file.create({
+      data: {
+        id,
+        original_name: originalName,
+        mime_type: mimeType,
+        size_bytes: sizeBytes,
+        storage_key: storageKey,
+        uploader_id: uploaderId,
+        upload_expires_at: target.expiresAt,
+      },
+    });
   });
 
   return { file, uploadUrl: target.url, uploadFields: target.fields, expiresAt: target.expiresAt };
 }
 
-// Step 3. Only the uploader can confirm. The record becomes `ready` only if the object exists
-// and its real size and type (as stored by S3, not as claimed by the client) pass the limits.
+// Step 3. Only the uploader can confirm. The record becomes `ready` only if the object exists,
+// its real size and type (as stored by S3, not as claimed by the client) pass the limits, and
+// its first bytes match that type. The checked version is then copied to a key that presigned
+// URLs cannot reach, so later POSTs to the upload key cannot change a confirmed file.
 export async function confirmUpload(
   prisma: PrismaClient,
   uploaderId: string,
@@ -129,25 +177,66 @@ export async function confirmUpload(
     return file;
   }
 
-  const object = await getObjectInfo(file.storage_key);
+  const uploadKey = uploadKeyFor(file.id);
+  const object = await getObjectInfo(uploadKey);
 
   if (!object) {
     // Keep the record so the client can finish uploading and confirm again.
     throw new FileUploadError('The file has not been uploaded');
   }
 
-  const failure = verifyObject(file, object);
+  const storageKey = `files/${randomUUID()}`;
 
-  if (failure) {
-    // Remove what was uploaded so an invalid object cannot linger or be confirmed later.
-    await removeFile(prisma, file);
-    throw new FileUploadError(failure);
+  try {
+    let failure = verifyObject(file, object);
+
+    if (!failure) {
+      const start = await readObjectStart(uploadKey, object.etag, SIGNATURE_BYTES);
+
+      if (!matchesFileSignature(file.mime_type, start)) {
+        failure = 'The file content does not match its type';
+      }
+    }
+
+    if (failure) {
+      // Remove what was uploaded so an invalid object cannot linger or be confirmed later.
+      await removeFile(prisma, file);
+      throw new FileUploadError(failure);
+    }
+
+    // Pinned to the checked version: fails if the object was replaced since the checks.
+    await copyObject({ sourceKey: uploadKey, etag: object.etag, destinationKey: storageKey });
+  } catch (error) {
+    if (error instanceof StorageObjectChangedError) {
+      throw new FileUploadError('The upload changed while it was being checked. Confirm again');
+    }
+
+    throw error;
   }
 
-  return prisma.file.update({
-    where: { id: file.id },
-    data: { status: 'ready', size_bytes: object.sizeBytes },
+  const confirmed = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.file.updateMany({
+      where: { id: file.id, status: 'pending' },
+      data: { status: 'ready', size_bytes: object.sizeBytes, storage_key: storageKey },
+    });
+
+    // The upload key stays writable until its URL expires, so it is deleted after that. If
+    // the row was confirmed or deleted concurrently, this attempt's copy is unreferenced.
+    await queueStorageDeletions(tx, [
+      { key: uploadKey, notBefore: uploadCleanupTime(file) },
+      ...(count === 0 ? [{ key: storageKey }] : []),
+    ]);
+
+    return count === 1;
   });
+
+  if (!confirmed) {
+    await tryDeleteNow(prisma, [storageKey]);
+  }
+
+  // When another request confirmed it first, this returns that result; when the file was
+  // deleted meanwhile, it throws `FileNotFoundError`.
+  return findOwnedFile(prisma, uploaderId, fileId);
 }
 
 // Returns a fresh signed download URL, or null while the file is not `ready`. This does not
@@ -165,7 +254,7 @@ export async function generateURL(prisma: Db, fileId: string): Promise<string | 
 
   return createDownloadUrl({
     key: file.storage_key,
-    downloadName: file.original_name,
+    downloadName: downloadNameFor(file.original_name, file.mime_type),
     expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
   });
 }
@@ -278,18 +367,59 @@ async function findOwnedFile(prisma: Db, uploaderId: string, fileId: string): Pr
   return file;
 }
 
-// Database record first: if a feature still references the file the delete fails and the
-// object is kept. A storage failure afterwards leaves an unreferenced object, never a
-// record that points at nothing.
-async function removeFile(prisma: PrismaClient, file: File): Promise<File> {
-  try {
-    const { count } = await prisma.file.deleteMany({
-      where: { id: file.id, recipients: { none: {} } },
+// Removes pending files whose upload URL expired more than an hour ago without a confirmation,
+// one batch at a time. Returns how many candidates were processed. Run by the cleanup job.
+export async function removeAbandonedUploads(prisma: PrismaClient): Promise<number> {
+  const cutoff = new Date(Date.now() - ABANDONED_AFTER_MS);
+  const files = await prisma.file.findMany({
+    where: { status: 'pending', upload_expires_at: { lt: cutoff }, recipients: { none: {} } },
+    orderBy: { upload_expires_at: 'asc' },
+    take: ABANDONED_BATCH_SIZE,
+  });
+
+  if (files.length === 0) {
+    return 0;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.file.deleteMany({
+      where: { id: { in: files.map((f) => f.id) }, status: 'pending', recipients: { none: {} } },
     });
 
-    if (count === 0) {
-      throw new FileInUseError();
-    }
+    // A file confirmed in the meantime keeps its new key. Its upload key was already copied
+    // and is past its grace period, so deleting it is safe either way.
+    await queueStorageDeletions(tx, files.flatMap(storageDeletionsFor));
+  });
+
+  await tryDeleteNow(
+    prisma,
+    files.flatMap((f) => storageDeletionsFor(f).map((request) => request.key))
+  );
+  return files.length;
+}
+
+// Deletes the record and queues its objects for deletion in one transaction, then tries the
+// storage delete right away. If a feature still references the file the delete fails and the
+// objects are kept. If storage is down, the queued deletes are retried by the cleanup job, so
+// neither an orphaned object nor a record pointing at nothing is left behind.
+async function removeFile(prisma: PrismaClient, file: File): Promise<File> {
+  const deletions = storageDeletionsFor(file);
+  let removed: boolean;
+
+  try {
+    removed = await prisma.$transaction(async (tx) => {
+      // Matching `storage_key` makes sure the keys queued below are the row's current ones.
+      const { count } = await tx.file.deleteMany({
+        where: { id: file.id, storage_key: file.storage_key, recipients: { none: {} } },
+      });
+
+      if (count === 0) {
+        return false;
+      }
+
+      await queueStorageDeletions(tx, deletions);
+      return true;
+    });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
       throw new FileInUseError();
@@ -298,8 +428,84 @@ async function removeFile(prisma: PrismaClient, file: File): Promise<File> {
     throw error;
   }
 
-  await deleteObject(file.storage_key);
+  if (!removed) {
+    const current = await prisma.file.findUnique({ where: { id: file.id } });
+
+    if (!current) {
+      throw new FileNotFoundError();
+    }
+
+    // Confirmed while this request was running: remove the confirmed version instead.
+    if (current.storage_key !== file.storage_key) {
+      return removeFile(prisma, current);
+    }
+
+    throw new FileInUseError();
+  }
+
+  await tryDeleteNow(
+    prisma,
+    deletions.map((request) => request.key)
+  );
   return file;
+}
+
+function storageDeletionsFor(file: File): StorageDeletionRequest[] {
+  const uploadKey = uploadKeyFor(file.id);
+  const requests: StorageDeletionRequest[] = [
+    { key: uploadKey, notBefore: uploadCleanupTime(file) },
+  ];
+
+  if (file.storage_key !== uploadKey) {
+    requests.push({ key: file.storage_key });
+  }
+
+  return requests;
+}
+
+function uploadCleanupTime(file: File): Date {
+  return new Date(file.upload_expires_at.getTime() + UPLOAD_GRACE_MS);
+}
+
+// Serializes quota checks per uploader, so parallel requests cannot all pass the same check.
+async function withUploaderLock<T>(
+  prisma: Db,
+  uploaderId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  const run = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`files:${uploaderId}`}, 0))`;
+    return fn(tx);
+  };
+
+  return '$transaction' in prisma ? prisma.$transaction(run) : run(prisma);
+}
+
+async function assertWithinQuota(
+  tx: Prisma.TransactionClient,
+  uploaderId: string,
+  sizeBytes: number
+): Promise<void> {
+  const inFlight = await tx.file.count({
+    where: { uploader_id: uploaderId, status: 'pending', upload_expires_at: { gt: new Date() } },
+  });
+
+  if (inFlight >= MAX_PENDING_UPLOADS_PER_USER) {
+    throw new FileQuotaError(
+      `You can have at most ${MAX_PENDING_UPLOADS_PER_USER} uploads in progress. Finish or wait for them first`
+    );
+  }
+
+  const stored = await tx.file.aggregate({
+    where: { uploader_id: uploaderId },
+    _sum: { size_bytes: true },
+  });
+
+  if ((stored._sum.size_bytes ?? 0) + sizeBytes > MAX_STORED_BYTES_PER_USER) {
+    throw new FileQuotaError(
+      `Your files can use at most ${MAX_STORED_BYTES_PER_USER / (1024 * 1024)} MB. Delete some files first`
+    );
+  }
 }
 
 function verifyObject(
@@ -326,13 +532,8 @@ function verifyObject(
 }
 
 function normalizeOriginalName(value: string): string {
-  // Keep only the last path segment and drop control characters.
-  const name = value
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .split(/[\\/]/)
-    .pop()!
-    .trim();
+  // Keep only the last path segment and drop control and bidi-override characters.
+  const name = stripUnsafeNameCharacters(value).split(/[\\/]/).pop()!.trim();
 
   if (name.length === 0) {
     throw new FileValidationError('originalName cannot be empty', 'originalName');

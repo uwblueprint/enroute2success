@@ -207,15 +207,18 @@ model Announcements {
 }
 
 model File {
-  id            String      @id @default(uuid()) @db.Uuid
-  original_name String
-  mime_type     String
-  size_bytes    Int
-  storage_key   String      @unique
-  status        file_status @default(pending)
-  uploader_id   String      @db.Uuid
-  created_at    DateTime    @default(now()) @db.Timestamp(6)
-  updated_at    DateTime    @updatedAt @db.Timestamp(6)
+  id                String      @id @default(uuid()) @db.Uuid
+  original_name     String
+  mime_type         String
+  size_bytes        Int
+  // `uploads/<id>` while pending; `files/<random id>` once confirmed.
+  storage_key       String      @unique
+  status            file_status @default(pending)
+  uploader_id       String      @db.Uuid
+  // When the presigned upload POST stops working.
+  upload_expires_at DateTime    @db.Timestamp(6)
+  created_at        DateTime    @default(now()) @db.Timestamp(6)
+  updated_at        DateTime    @updatedAt @db.Timestamp(6)
 
   uploader   User            @relation(fields: [uploader_id], references: [id], onDelete: Restrict)
   recipients FileRecipient[]
@@ -237,4 +240,19 @@ model FileRecipient {
   @@id([file_id, student_id])
   @@index([student_id])
   @@map("file_recipients")
+}
+
+// Storage objects waiting to be deleted. Rows are written in the same transaction that drops the
+// object's last reference, so a storage outage cannot orphan it: the cleanup job retries until
+// the delete succeeds. `not_before` defers deleting an upload key until its presigned POST has
+// expired, so a late re-upload is removed too.
+model StorageDeletion {
+  storage_key String   @id
+  not_before  DateTime @db.Timestamp(6)
+  attempts    Int      @default(0)
+  last_error  String?
+  created_at  DateTime @default(now()) @db.Timestamp(6)
+
+  @@index([not_before])
+  @@map("storage_deletions")
 }

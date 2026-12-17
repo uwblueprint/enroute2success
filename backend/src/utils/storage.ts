@@ -10,8 +10,12 @@
 //
 // The bucket must stay private (block public access) and its CORS rules must allow `POST`
 // from the frontend origin, because the browser sends the upload straight to S3.
+//
+// Key layout: browsers upload to `uploads/<file id>`; confirmed files are copied to
+// `files/<random id>`, which no presigned URL can write to.
 
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -36,11 +40,25 @@ export type PresignedUpload = {
 export type StoredObjectInfo = {
   sizeBytes: number;
   contentType: string | null;
+  // Identifies this exact version of the object. Reads and copies can be pinned to it.
+  etag: string;
 };
+
+// The object changed (or was removed) since its ETag was read.
+export class StorageObjectChangedError extends Error {
+  constructor() {
+    super('The stored object changed');
+    this.name = 'StorageObjectChangedError';
+  }
+}
 
 type StorageConfig = { client: S3Client; bucket: string };
 
 let cached: StorageConfig | undefined;
+
+export function isStorageConfigured(): boolean {
+  return Boolean(process.env.S3_BUCKET?.trim() && process.env.AWS_REGION?.trim());
+}
 
 // Read lazily so the server can start (and unrelated tests run) without S3 configured.
 function getConfig(): StorageConfig {
@@ -93,13 +111,62 @@ export async function getObjectInfo(key: string): Promise<StoredObjectInfo | nul
 
   try {
     const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
-    return { sizeBytes: head.ContentLength ?? 0, contentType: head.ContentType ?? null };
+    return {
+      sizeBytes: head.ContentLength ?? 0,
+      contentType: head.ContentType ?? null,
+      etag: head.ETag ?? '',
+    };
   } catch (error) {
     if (isNotFound(error)) {
       return null;
     }
 
     throw error;
+  }
+}
+
+// Reads the first `length` bytes of the version identified by `etag`.
+export async function readObjectStart(
+  key: string,
+  etag: string,
+  length: number
+): Promise<Uint8Array> {
+  const { client, bucket } = getConfig();
+
+  try {
+    const object = await client.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        IfMatch: etag,
+        Range: `bytes=0-${length - 1}`,
+      })
+    );
+    return (await object.Body?.transformToByteArray()) ?? new Uint8Array();
+  } catch (error) {
+    throw isChanged(error) ? new StorageObjectChangedError() : error;
+  }
+}
+
+// Server-side copy of the version identified by `etag`. Metadata (Content-Type) is kept.
+export async function copyObject(params: {
+  sourceKey: string;
+  etag: string;
+  destinationKey: string;
+}): Promise<void> {
+  const { client, bucket } = getConfig();
+
+  try {
+    await client.send(
+      new CopyObjectCommand({
+        Bucket: bucket,
+        Key: params.destinationKey,
+        CopySource: `${bucket}/${encodeURIComponent(params.sourceKey).replace(/%2F/g, '/')}`,
+        CopySourceIfMatch: params.etag,
+      })
+    );
+  } catch (error) {
+    throw isChanged(error) ? new StorageObjectChangedError() : error;
   }
 }
 
@@ -127,13 +194,24 @@ export async function deleteObject(key: string): Promise<void> {
   await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
 }
 
-function isNotFound(error: unknown): boolean {
+function errorDetails(error: unknown): { name?: string; status?: number } {
   if (typeof error !== 'object' || error === null) {
-    return false;
+    return {};
   }
 
   const { name, $metadata } = error as { name?: string; $metadata?: { httpStatusCode?: number } };
-  return name === 'NotFound' || name === 'NoSuchKey' || $metadata?.httpStatusCode === 404;
+  return { name, status: $metadata?.httpStatusCode };
+}
+
+function isNotFound(error: unknown): boolean {
+  const { name, status } = errorDetails(error);
+  return name === 'NotFound' || name === 'NoSuchKey' || status === 404;
+}
+
+// A failed If-Match is 412; a missing source is 404.
+function isChanged(error: unknown): boolean {
+  const { name, status } = errorDetails(error);
+  return name === 'PreconditionFailed' || status === 412 || isNotFound(error);
 }
 
 // Always `attachment` so uploaded HTML or SVG is downloaded, never rendered on the bucket origin.
