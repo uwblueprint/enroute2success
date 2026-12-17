@@ -10,8 +10,8 @@
  * Auth fixtures: creates missing accounts and Student profiles. Existing
  * passwords, contact details, and student ownership are preserved. Conflicting
  * fixture identities or roles roll back all auth changes. Fresh development
- * setup tokens are printed only after their transaction commits. --reset-auth
- * clears fixture refresh/setup tokens and removes the completed new-User setup
+ * setup and reset tokens are printed only after their transaction commits. --reset-auth
+ * clears fixture refresh/reset/setup tokens and removes the completed new-User setup
  * account so that setup case can be repeated.
  *
  * Feedback fixtures attach to the multi-parent account's students (900001, 900002),
@@ -35,7 +35,7 @@
  * admin account.
  */
 import 'dotenv/config';
-import { Role } from '../../generated/client';
+import { AuthTokenType, Role } from '../../generated/client';
 import type { Prisma, session_status, session_type } from '../../generated/client';
 import { syncHomeworkFileRecipients } from '../services/homeworkService';
 import { sumSessionPoints } from '../services/sessionFeedbackService';
@@ -48,6 +48,7 @@ import {
   localDayEndUtc,
 } from '../utils/datetime';
 import { hashPassword } from '../utils/passwords';
+import { generateAuthToken, getPasswordResetBaseUrl, hashAuthToken } from '../utils/authTokens';
 import {
   generateAccountSetupToken,
   getAccountSetupTokenExpiry,
@@ -186,7 +187,7 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
       let resetAccountCount = 0;
       let resetStudentCount = 0;
       let removedSetupUsers = 0;
-      const setupLinks: {
+      const links: {
         label: string;
         email: string;
         token: string;
@@ -216,9 +217,16 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
           if (resetAuth) {
             await tx.user.update({
               where: { id: account.id },
-              data: { password_hash: account.passwordHash, deactivated_at: null },
+              data: {
+                password_hash: account.passwordHash,
+                credential_version: { increment: 1 },
+                deactivated_at: null,
+              },
             });
             await tx.refresh_tokens.deleteMany({ where: { user_id: account.id } });
+            await tx.authToken.deleteMany({
+              where: { user_id: account.id, type: AuthTokenType.PASSWORD_RESET },
+            });
             resetAccountCount += 1;
           }
 
@@ -333,7 +341,40 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
             used_at: setup.state === 'used' ? new Date() : null,
           },
         });
-        setupLinks.push({ label: setup.label, email: setup.email, token: rawToken, url });
+        links.push({ label: setup.label, email: setup.email, token: rawToken, url });
+      }
+
+      const parent = await tx.user.findFirst({
+        where: { id: MULTI_PARENT_ID, deactivated_at: null },
+        select: { id: true, email: true },
+      });
+      if (parent) {
+        const now = Date.now();
+        const hour = 60 * 60 * 1000;
+        const url = process.env.PASSWORD_RESET_URL?.trim()
+          ? getPasswordResetBaseUrl()
+          : new URL('http://localhost:5173/reset-password');
+        for (const state of ['valid', 'expired', 'consumed']) {
+          const token = generateAuthToken();
+          url.searchParams.set('token', token);
+          await tx.authToken.create({
+            data: {
+              user_id: parent.id,
+              type: AuthTokenType.PASSWORD_RESET,
+              token_hash: hashAuthToken(token),
+              // Synthetic links must not count toward the last hour's delivery cap.
+              created_at: new Date(now - 2 * hour),
+              expires_at: new Date(state === 'expired' ? now - hour : now + hour),
+              used_at: state === 'consumed' ? new Date(now) : null,
+            },
+          });
+          links.push({
+            label: `Password reset (${state})`,
+            email: parent.email,
+            token,
+            url: url.href,
+          });
+        }
       }
 
       return {
@@ -342,7 +383,7 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
         resetAccountCount,
         resetStudentCount,
         removedSetupUsers,
-        setupLinks,
+        links,
         skippedSetups,
       };
     },
@@ -356,7 +397,7 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
   if (resetAuth) {
     console.log(
       `Reset ${seeded.resetAccountCount} fixture passwords to ${DEV_PASSWORD} and restored ` +
-        `${seeded.resetStudentCount} student assignments. Cleared fixture refresh/setup tokens ` +
+        `${seeded.resetStudentCount} student assignments. Cleared fixture refresh/reset/setup tokens ` +
         `and removed ${seeded.removedSetupUsers} completed new-User setup accounts.`
     );
   } else {
@@ -378,17 +419,19 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
     }))
   );
 
-  for (const setup of seeded.setupLinks) {
-    console.log(`\n${setup.label} (${setup.email})`);
-    console.log(`  Token: ${setup.token}`);
-    console.log(`  URL: ${setup.url}`);
+  for (const link of seeded.links) {
+    console.log(`\n${link.label} (${link.email})`);
+    console.log(`  Token: ${link.token}`);
+    console.log(`  URL: ${link.url}`);
   }
 
   for (const skipped of seeded.skippedSetups) {
     console.log(`Skipped ${skipped}`);
   }
 
-  console.log('\nValid development setup tokens expire after one hour. No emails were sent.');
+  console.log(
+    '\nValid development setup and reset tokens expire after one hour. No emails were sent.'
+  );
 }
 
 /** Build a UTC Date from local wall-clock parts in the ORG timezone. */

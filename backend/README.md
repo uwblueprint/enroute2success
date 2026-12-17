@@ -1,7 +1,7 @@
 # Backend development fixtures and manual checks
 
 The dev seed (`src/scripts/seed.ts`) creates synthetic staff accounts, parent and student accounts,
-Student profiles, and development setup tokens for manual authentication checks. A full seed also
+Student profiles, and development setup and reset tokens for manual authentication checks. A full seed also
 adds fixtures for sessions, announcements, session feedback (messages and points), homework, and file metadata.
 
 ## Run the seed
@@ -35,7 +35,8 @@ docker compose exec backend npm run db:seed -- --auth-only --reset-auth
 ```
 
 `--reset-auth` restores all seven seeded account passwords to `DevOnly!12345`, reactivates them,
-clears their refresh sessions, restores the four seeded student assignments, and replaces setup tokens for the three
+invalidates their access tokens, clears their refresh sessions and password reset links,
+restores the four seeded student assignments, and replaces setup tokens for the three
 setup fixture emails. It removes the completed `setup.new@e2s.test` signup and its student profiles,
 including any points attached to those profiles. Pair `--reset-auth` with `--auth-only` to keep the
 calendar fixtures, feedback, and points for the four seeded students. The reset rolls back if the
@@ -152,8 +153,8 @@ you control and SMTP configured.
 
 ## Rerunning and testing
 
-The seed creates missing account/Student fixtures and setup tokens in one transaction. Existing
-matching accounts are left unchanged, including passwords, contact details, and refresh sessions.
+The seed creates missing accounts, Student profiles, setup tokens and reset tokens in one transaction.
+Ordinary reruns preserve existing passwords, contact details and refresh sessions.
 Existing Student profiles and their ownership are preserved. A conflicting account ID, email, role,
 or Student identity rolls back all auth changes before touching sessions. Ordinary seeds skip setup
 cases for emails that already have an account.
@@ -406,6 +407,131 @@ unmanaged students, throttled requests and delivery failures. Invalid input retu
 
 Each backend process accepts up to 10 requests per IP in 15 minutes across both methods. PostgreSQL
 limits each account to 3 delivery attempts per hour across its email and all managed membership IDs.
+
+Use a test transport to inspect messages for the reserved `.test` addresses. With a fresh backend
+process and `--auth-only --reset-auth`, alternate email and membership four times. Expect three
+messages to `parent.multi@e2s.test`, each with a different link. For a separate failure check, unset
+SMTP credentials and restart with `PASSWORD_RESET_URL` configured. Request a link for
+`coach@e2s.test`. Expect `true` and a generic delivery error in the backend log.
+
+- Try both fields, `{}`, a malformed email and membership ID `0`. Expect `BAD_USER_INPUT`.
+- Try an unknown email, a missing ID, an unclaimed student (`910005` after a fresh full seed) and
+  a deactivated user (see Admin user checks). Expect `true` without a message or new reset row.
+- To isolate the IP limit, restart the backend, send ten unknown emails from one IP, then request
+  a link for an active account below its delivery cap. Expect `true` without a new row. Reseeding
+  does not clear the process's IP counter.
+
+### Validate and use a reset link
+
+Run `docker compose exec backend npm run db:seed -- --auth-only --reset-auth` before each scenario.
+Review the reset effects above first. Both seed modes print **valid**, **expired** and **consumed**
+reset links for active `parent.multi@e2s.test` after commit. The seed stores hashes and sends no
+mail. It backdates these rows so they don't count as deliveries. The valid link lasts one hour.
+The seed uses `PASSWORD_RESET_URL` or defaults to `http://localhost:5173/reset-password`.
+
+Use the printed token or the decoded `token` query parameter from the email. Run these operations
+without an Authorization header.
+
+```graphql
+query ValidateReset($token: String!) {
+  validateAuthToken(token: $token)
+}
+
+mutation ResetFromEmail($token: String!, $newPassword: String!) {
+  resetPassword(token: $token, newPassword: $newPassword)
+}
+```
+
+```json
+{ "token": "<paste token>", "newPassword": "Changed!12345" }
+```
+
+1. Validate twice. Expect `true` both times for the valid link and `false` for expired, consumed,
+   malformed and new-signup setup tokens. Reset with each invalid token returns `BAD_USER_INPUT`
+   on `token`.
+2. Try `"x"` as the new password with the valid token. Expect `BAD_USER_INPUT` on `newPassword`
+   and validation still returning `true`.
+3. Run `--auth-only` again **without** `--reset-auth` for another valid link. Submit the first
+   token simultaneously from two clients. Expect one `true` and one `BAD_USER_INPUT` on `token`.
+   Validate both links again. The consumed link and the revoked second link both return `false`.
+
+### Change a password in Settings
+
+Log in as membership `900001` and send its bearer token and refresh cookie.
+
+```graphql
+mutation ChangeInSettings($currentPassword: String!, $newPassword: String!) {
+  changePassword(currentPassword: $currentPassword, newPassword: $newPassword)
+}
+```
+
+```json
+{ "currentPassword": "DevOnly!12345", "newPassword": "Changed!12345" }
+```
+
+Try omitting the bearer token (`UNAUTHENTICATED`), a wrong current password (`INCORRECT_PASSWORD`
+on `currentPassword`) and a short new password (`BAD_USER_INPUT` on `newPassword`). After each,
+check the original login, `me` and refresh still work. Keep the rotated cookie. With correct inputs,
+expect `true`, a cleared refresh cookie and the seeded valid reset link becoming invalid.
+
+### Session regressions for both password flows
+
+Start each run with `--auth-only --reset-auth`. Sign in twice as `900001` (A and B) and once as
+`900003` (C, another parent). Save each bearer and cookie separately. Use manual Cookie headers
+or separate clients so a failed refresh cannot overwrite a fresh cookie.
+
+```graphql
+query CheckSession {
+  me {
+    email
+  }
+}
+
+mutation Rotate {
+  refreshAccessToken {
+    accessToken
+  }
+}
+
+mutation SwitchStudent {
+  selectActiveStudent(membershipId: 900002) {
+    accessToken
+  }
+}
+```
+
+Race A's refresh against either password operation above (use B's bearer for Settings).
+To force both orders, prepare both requests first. Open a local PostgreSQL session and lock the
+parent row.
+
+```sh
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d e2s_db'
+```
+
+```sql
+BEGIN;
+SELECT id FROM users WHERE email = 'parent.multi@e2s.test' FOR UPDATE;
+```
+
+Send refresh first, then the password operation from another client while refresh waits.
+Use the following query in the lock holder to check for one waiter before sending the second
+request and two before releasing the lock. Run `COMMIT;` promptly to avoid a transaction timeout.
+
+```sql
+SELECT pg_stat_clear_snapshot();
+SELECT count(*) FROM pg_stat_activity
+WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%';
+```
+
+Repeat from a clean seed with the password operation queued first. Check each outcome after
+both responses.
+
+- The password update succeeds. A refresh queued behind it returns `UNAUTHENTICATED`. If refresh
+  wins, its returned bearer and rotated cookie must also fail after the update.
+- A and B's old bearers fail `CheckSession` and `SwitchStudent` with `UNAUTHENTICATED`. A's old
+  cookie fails `Rotate`. C can still read its email and refresh.
+- The old password fails. Sign in with `Changed!12345` as D. **Now** send B's saved pre-update
+  cookie to `Rotate`. Expect `UNAUTHENTICATED`, then confirm D's bearer and cookie still work.
 
 ## Create another managed student
 
