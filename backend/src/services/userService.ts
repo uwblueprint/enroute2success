@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, Role } from '../../generated/client';
-import type { PrismaClient, StaffUsers, Student, User } from '../../generated/client';
+import type {
+  AuthToken,
+  AuthTokenType,
+  PrismaClient,
+  StaffUsers,
+  Student,
+  User,
+} from '../../generated/client';
 import { generateAccessToken } from '../utils/accessTokens';
 import type { AuthenticatedUser } from '../utils/auth';
 import {
@@ -9,6 +16,7 @@ import {
   getAccountSetupUrl,
   hashAccountSetupToken,
 } from '../utils/accountSetupTokens';
+import { hashAuthToken } from '../utils/authTokens';
 import { hashPassword, verifyPassword } from '../utils/passwords';
 import {
   generateRefreshToken,
@@ -133,6 +141,24 @@ export async function managesStudent(
 export async function getStudents(prisma: PrismaClient): Promise<Student[]> {
   return prisma.student.findMany({
     orderBy: { membership_id: 'asc' },
+  });
+}
+
+export async function findValidAuthToken(
+  prisma: Pick<PrismaClient, 'authToken'>,
+  rawToken: string,
+  type: AuthTokenType
+): Promise<Pick<AuthToken, 'id' | 'user_id'> | null> {
+  return prisma.authToken.findUnique({
+    where: {
+      token_hash: hashAuthToken(rawToken),
+      type,
+      expires_at: { gt: new Date() },
+      used_at: null,
+      revoked_at: null,
+      user: { deactivated_at: null },
+    },
+    select: { id: true, user_id: true },
   });
 }
 

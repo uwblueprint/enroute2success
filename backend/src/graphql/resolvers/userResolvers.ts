@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { Role as PrismaRole } from '../../../generated/client';
+import { AuthTokenType, Role as PrismaRole } from '../../../generated/client';
 import type { Student } from '../../../generated/client';
 import type { GraphQLContext } from '../context';
 import {
@@ -8,6 +8,7 @@ import {
   completeAccountSetup,
   createManagedStudent,
   EmailInUseError,
+  findValidAuthToken,
   InvalidAccountSetupTokenError,
   InvalidLoginInputError,
   getManagedStudents,
@@ -30,6 +31,7 @@ import type {
   UserWithStaff,
 } from '../../services/userService';
 import { requireRole } from '../../utils/auth';
+import { hasAuthTokenFormat } from '../../utils/authTokens';
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from '../../utils/refreshTokenCookies';
 import {
   validateEmail,
@@ -120,6 +122,15 @@ export const userResolvers = {
   },
 
   Query: {
+    validateAuthToken: async (_parent: unknown, args: { token: string }, ctx: GraphQLContext) => {
+      if (!hasAuthTokenFormat(args.token)) {
+        return false;
+      }
+
+      const token = await findValidAuthToken(ctx.prisma, args.token, AuthTokenType.PASSWORD_RESET);
+      return token !== null;
+    },
+
     allStudents: async (_parent: unknown, _args: unknown, ctx: GraphQLContext) => {
       requireRole(ctx.auth, [PrismaRole.ADMIN, PrismaRole.COACH]);
 
