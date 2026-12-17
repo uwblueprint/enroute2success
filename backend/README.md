@@ -367,6 +367,26 @@ Use the printed setup token in the variables above. Success sets the refresh coo
 token for the newly created student. Try the printed expired and used tokens with the same valid
 inputs to verify rejection.
 
+## Password reset email
+
+Set `PASSWORD_RESET_URL` to the frontend reset page in the backend environment.
+
+```dotenv
+PASSWORD_RESET_URL=https://app.example.com/reset-password
+```
+
+The backend checks the URL at startup when set. It must be an absolute HTTP or HTTPS URL without
+credentials. With `NODE_ENV=production`, the URL is required and must use HTTPS. Local development
+can start without it, but sending a reset email still requires it. The email service sets the
+`token` query parameter and preserves other parameters and the fragment.
+
+Reset emails use the existing Gmail SMTP transport with `SMTP_USER` and `SMTP_PASS`. Set
+`EMAIL_FROM` to override the sender, which defaults to `SMTP_USER`.
+
+Call `schedulePasswordResetEmail(to, rawToken)` after committing the reset token. It returns
+immediately and logs a generic failure if delivery fails. Delivery runs in the backend process,
+so pending emails can be lost if it stops.
+
 ## Create another managed student
 
 Use a student or parent token to create an additional profile.
