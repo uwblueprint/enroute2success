@@ -137,20 +137,24 @@ export async function getStudents(prisma: PrismaClient): Promise<Student[]> {
   });
 }
 
+function validAuthTokenWhere(rawToken: string, type: AuthTokenType, now = new Date()) {
+  return {
+    token_hash: hashAuthToken(rawToken),
+    type,
+    expires_at: { gt: now },
+    used_at: null,
+    revoked_at: null,
+    user: { deactivated_at: null },
+  };
+}
+
 export async function findValidAuthToken(
   prisma: Pick<PrismaClient, 'authToken'>,
   rawToken: string,
   type: AuthTokenType
 ): Promise<Pick<AuthToken, 'id' | 'user_id'> | null> {
   return prisma.authToken.findUnique({
-    where: {
-      token_hash: hashAuthToken(rawToken),
-      type,
-      expires_at: { gt: new Date() },
-      used_at: null,
-      revoked_at: null,
-      user: { deactivated_at: null },
-    },
+    where: validAuthTokenWhere(rawToken, type),
     select: { id: true, user_id: true },
   });
 }
@@ -663,6 +667,42 @@ export async function updatePasswordInTransaction(
     },
     data: { revoked_at: now },
   });
+}
+
+export async function resetPassword(
+  prisma: PrismaClient,
+  rawToken: string,
+  newPassword: string
+): Promise<boolean> {
+  const type = AuthTokenType.PASSWORD_RESET;
+  const token = await findValidAuthToken(prisma, rawToken, type);
+  if (!token) {
+    return false;
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  return prisma.$transaction(
+    async (tx) => {
+      await lockUser(tx, token.user_id);
+
+      const now = new Date();
+      const consumed = await tx.authToken.updateMany({
+        where: {
+          ...validAuthTokenWhere(rawToken, type, now),
+          id: token.id,
+          user_id: token.user_id,
+        },
+        data: { used_at: now },
+      });
+      if (consumed.count !== 1) {
+        return false;
+      }
+
+      await updatePasswordInTransaction(tx, token.user_id, passwordHash);
+      return true;
+    },
+    { isolationLevel: 'ReadCommitted' }
+  );
 }
 
 export async function changePassword(
