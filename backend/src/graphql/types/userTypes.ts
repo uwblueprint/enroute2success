@@ -88,6 +88,8 @@ export const userTypeDefs = `#graphql
 
     logout: Boolean!
 
+    changePassword(currentPassword: String!, newPassword: String!): Boolean!
+
     adminSetPassword(
       userId: UUID!
       newPassword: String!

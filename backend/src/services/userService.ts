@@ -1,13 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, Role } from '../../generated/client';
-import type {
-  AuthToken,
-  AuthTokenType,
-  PrismaClient,
-  StaffUsers,
-  Student,
-  User,
-} from '../../generated/client';
+import { AuthTokenType, Prisma, Role } from '../../generated/client';
+import type { AuthToken, PrismaClient, StaffUsers, Student, User } from '../../generated/client';
 import { generateAccessToken } from '../utils/accessTokens';
 import type { AuthenticatedUser } from '../utils/auth';
 import {
@@ -224,6 +217,14 @@ function createSession(
   };
 }
 
+async function lockUser(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "users"
+    WHERE "id" = ${userId}::uuid
+    FOR UPDATE
+  `;
+}
+
 async function loginAccount(
   prisma: PrismaClient,
   user: UserWithStaff | null,
@@ -245,11 +246,7 @@ async function loginAccount(
 
   return prisma.$transaction(
     async (tx) => {
-      await tx.$queryRaw`
-        SELECT "id" FROM "users"
-        WHERE "id" = ${user.id}::uuid
-        FOR UPDATE
-      `;
+      await lockUser(tx, user.id);
 
       const currentUser = await tx.user.findUnique({
         where: { id: user.id },
@@ -547,11 +544,7 @@ export async function rotateRefreshToken(
         return null;
       }
 
-      await tx.$queryRaw`
-        SELECT "id" FROM "users"
-        WHERE "id" = ${tokenOwner.user_id}::uuid
-        FOR UPDATE
-      `;
+      await lockUser(tx, tokenOwner.user_id);
 
       const storedToken = await tx.refresh_tokens.findUnique({
         where: { token_hash: tokenHash },
@@ -635,16 +628,77 @@ export async function revokeRefreshToken(prisma: PrismaClient, rawToken: string)
         return;
       }
 
-      await tx.$queryRaw`
-        SELECT "id" FROM "users"
-        WHERE "id" = ${tokenOwner.user_id}::uuid
-        FOR UPDATE
-      `;
+      await lockUser(tx, tokenOwner.user_id);
 
       await tx.refresh_tokens.updateMany({
         where: { token_hash: tokenHash, revoked_at: null },
         data: { revoked_at: new Date() },
       });
+    },
+    { isolationLevel: 'ReadCommitted' }
+  );
+}
+
+export async function updatePasswordInTransaction(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  passwordHash: string
+): Promise<void> {
+  const now = new Date();
+  await tx.user.update({
+    where: { id: userId },
+    data: { password_hash: passwordHash, credential_version: { increment: 1 } },
+  });
+  await tx.refresh_tokens.updateMany({
+    where: { user_id: userId, revoked_at: null },
+    data: { revoked_at: now },
+  });
+  await tx.authToken.updateMany({
+    where: {
+      user_id: userId,
+      type: AuthTokenType.PASSWORD_RESET,
+      used_at: null,
+      revoked_at: null,
+      expires_at: { gt: now },
+    },
+    data: { revoked_at: now },
+  });
+}
+
+export async function changePassword(
+  prisma: PrismaClient,
+  caller: AuthenticatedUser,
+  currentPassword: string,
+  newPassword: string
+): Promise<boolean> {
+  const where = {
+    id: caller.userId,
+    credential_version: caller.credentialVersion,
+    deactivated_at: null,
+  };
+  const user = await prisma.user.findUnique({ where, select: { password_hash: true } });
+  if (!user) {
+    return false;
+  }
+
+  if (!(await verifyPassword(user.password_hash, currentPassword))) {
+    throw new IncorrectPasswordError();
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  return prisma.$transaction(
+    async (tx) => {
+      await lockUser(tx, caller.userId);
+      const current = await tx.user.findUnique({
+        where: { ...where, password_hash: user.password_hash },
+        select: { id: true },
+      });
+      if (!current) {
+        return false;
+      }
+
+      await updatePasswordInTransaction(tx, current.id, passwordHash);
+      return true;
     },
     { isolationLevel: 'ReadCommitted' }
   );
