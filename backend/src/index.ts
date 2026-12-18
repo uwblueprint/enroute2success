@@ -10,6 +10,7 @@ import { schema } from './graphql';
 import { createContext, type GraphQLContext } from './graphql/context';
 import { prisma } from './prisma';
 import { getAccountSetupBaseUrl } from './utils/accountSetupTokens';
+import { getPasswordResetBaseUrl } from './utils/authTokens';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
@@ -24,8 +25,11 @@ const requireJsonGraphQLPost: RequestHandler = (req, res, next) => {
 };
 
 async function main() {
-  // Reject invalid setup links before accepting requests.
+  // Reject invalid email links before accepting requests.
   getAccountSetupBaseUrl();
+  if (process.env.NODE_ENV === 'production' || process.env.PASSWORD_RESET_URL !== undefined) {
+    getPasswordResetBaseUrl();
+  }
 
   const app = express();
   // Apollo Server drains this httpServer on shutdown for graceful exit.
