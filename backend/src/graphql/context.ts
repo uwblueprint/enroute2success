@@ -19,14 +19,14 @@ export async function createContext({
   const token = req.headers.authorization?.match(/^Bearer +(\S+)$/i)?.[1];
   let auth = token ? verifyAccessToken(token) : null;
 
-  // Access tokens last 15 minutes, so check the database to make deactivation take effect now.
+  // Check the database so deactivation and credential changes take effect immediately.
   if (auth) {
     const user = await prisma.user.findUnique({
       where: { id: auth.userId },
-      select: { deactivated_at: true },
+      select: { deactivated_at: true, credential_version: true },
     });
 
-    if (!user || user.deactivated_at) {
+    if (!user || user.deactivated_at || user.credential_version !== auth.credentialVersion) {
       auth = null;
     }
   }

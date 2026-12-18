@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, Role } from '../../generated/client';
 import type { PrismaClient, StaffUsers, Student, User } from '../../generated/client';
 import { generateAccessToken } from '../utils/accessTokens';
+import type { AuthenticatedUser } from '../utils/auth';
 import {
   generateAccountSetupToken,
   getAccountSetupTokenExpiry,
@@ -171,6 +172,7 @@ function createAuthPayload(
       userId: user.id,
       role: user.staff?.role ?? Role.STUDENT,
       activeStudentId: activeStudent?.membership_id ?? null,
+      credentialVersion: user.credential_version,
     }),
     user,
     managedStudents,
@@ -231,6 +233,7 @@ async function loginAccount(
       if (
         !currentUser ||
         currentUser.password_hash !== user.password_hash ||
+        currentUser.credential_version !== user.credential_version ||
         currentUser.deactivated_at ||
         !matchesLoginPortal(currentUser, portal)
       ) {
@@ -250,6 +253,7 @@ async function loginAccount(
           token_hash: hashRefreshToken(session.refreshToken),
           expires_at: session.refreshTokenExpiresAt,
           active_student_id: session.activeStudent?.membership_id ?? null,
+          credential_version: currentUser.credential_version,
         },
       });
 
@@ -261,7 +265,7 @@ async function loginAccount(
 
 export async function persistActiveStudent(
   prisma: Pick<PrismaClient, 'refresh_tokens'>,
-  userId: string,
+  caller: AuthenticatedUser,
   rawRefreshToken: unknown,
   membershipId: number
 ): Promise<void> {
@@ -269,14 +273,13 @@ export async function persistActiveStudent(
     return;
   }
 
-  // updateMany (not update) because update requires a unique-only `where`. We also need to
-  // filter on user_id and revoked_at, and a non-matching row (missing, revoked, or owned by
-  // another user) should be a harmless no-op (count 0) instead of throwing.
+  // A cookie outside the caller's current session version is a harmless no-op.
   await prisma.refresh_tokens.updateMany({
     where: {
       token_hash: hashRefreshToken(rawRefreshToken),
-      user_id: userId,
+      user_id: caller.userId,
       revoked_at: null,
+      credential_version: caller.credentialVersion,
     },
     data: { active_student_id: membershipId },
   });
@@ -325,11 +328,11 @@ export async function loginStudent(
 
 export async function selectActiveStudent(
   prisma: PrismaClient,
-  userId: string,
+  caller: AuthenticatedUser,
   membershipId: number
 ): Promise<AuthPayload | null> {
   const user = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: caller.userId, credential_version: caller.credentialVersion },
     include: { staff: true, students: { orderBy: { membership_id: 'asc' } } },
   });
 
@@ -459,6 +462,7 @@ export async function completeAccountSetup(
           token_hash: hashRefreshToken(session.refreshToken),
           expires_at: session.refreshTokenExpiresAt,
           active_student_id: session.activeStudent?.membership_id ?? null,
+          credential_version: user.credential_version,
         },
       });
 
@@ -470,7 +474,7 @@ export async function completeAccountSetup(
 
 export async function createManagedStudent(
   prisma: PrismaClient,
-  userId: string,
+  caller: AuthenticatedUser,
   input: StudentInput
 ): Promise<AuthPayload | null> {
   const studentData = toStudentCreateData(input);
@@ -478,7 +482,7 @@ export async function createManagedStudent(
   return prisma.$transaction(
     async (tx) => {
       const user = await tx.user.findUnique({
-        where: { id: userId },
+        where: { id: caller.userId, credential_version: caller.credentialVersion },
         include: { staff: true },
       });
 
@@ -530,7 +534,7 @@ export async function rotateRefreshToken(
         },
       });
 
-      if (!storedToken) {
+      if (!storedToken || storedToken.credential_version !== storedToken.user.credential_version) {
         return null;
       }
 
@@ -581,6 +585,7 @@ export async function rotateRefreshToken(
           token_hash: hashRefreshToken(session.refreshToken),
           expires_at: session.refreshTokenExpiresAt,
           active_student_id: session.activeStudent?.membership_id ?? null,
+          credential_version: user.credential_version,
         },
       });
 
@@ -631,7 +636,7 @@ export async function setUserPassword(
     async (tx) => {
       const updatedUser = await tx.user.updateMany({
         where: { id: userId },
-        data: { password_hash: passwordHash },
+        data: { password_hash: passwordHash, credential_version: { increment: 1 } },
       });
 
       if (updatedUser.count === 0) {
