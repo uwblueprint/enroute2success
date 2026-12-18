@@ -20,6 +20,7 @@ import {
   loginStudent,
   persistActiveStudent,
   requestAccountSetup,
+  requestPasswordReset,
   resetPassword,
   revokeRefreshToken,
   rotateRefreshToken,
@@ -45,6 +46,21 @@ import {
   validatePositiveInt,
   validateStudentInput,
 } from '../../utils/validation';
+
+type RequestPasswordResetInput = {
+  email?: string | null;
+  membershipId?: number | null;
+};
+
+function validatePasswordResetInput({ email, membershipId }: RequestPasswordResetInput) {
+  if (email != null && membershipId === undefined) {
+    return { email: validateEmail(email) };
+  }
+  if (membershipId != null && email === undefined) {
+    return { membershipId: validatePositiveInt(membershipId, 'membershipId') };
+  }
+  throw badUserInput('Provide exactly one of email or membershipId', 'input');
+}
 
 function toLoginError(error: unknown, identifierField: 'email' | 'membershipId'): unknown {
   if (error instanceof AccountNotFoundError) {
@@ -383,6 +399,16 @@ export const userResolvers = {
         clearRefreshTokenCookie(ctx.res);
       }
 
+      return true;
+    },
+
+    requestPasswordReset: async (
+      _parent: unknown,
+      args: { input: RequestPasswordResetInput },
+      ctx: GraphQLContext
+    ) => {
+      const input = validatePasswordResetInput(args.input);
+      await requestPasswordReset(ctx.prisma, input, ctx.req.ip ?? 'unknown');
       return true;
     },
 
