@@ -5,6 +5,7 @@ import type { GraphQLContext } from '../context';
 import {
   AccountDeactivatedError,
   AccountNotFoundError,
+  changePassword,
   completeAccountSetup,
   createManagedStudent,
   EmailInUseError,
@@ -30,7 +31,7 @@ import type {
   StudentInput,
   UserWithStaff,
 } from '../../services/userService';
-import { requireRole } from '../../utils/auth';
+import { allRoles, requireRole } from '../../utils/auth';
 import { hasAuthTokenFormat } from '../../utils/authTokens';
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from '../../utils/refreshTokenCookies';
 import {
@@ -380,6 +381,36 @@ export const userResolvers = {
         clearRefreshTokenCookie(ctx.res);
       }
 
+      return true;
+    },
+
+    changePassword: async (
+      _parent: unknown,
+      args: { currentPassword: string; newPassword: string },
+      ctx: GraphQLContext
+    ) => {
+      const caller = requireRole(ctx.auth, allRoles);
+      const currentPassword = validateLoginPassword(args.currentPassword, 'currentPassword');
+      const newPassword = validatePassword(args.newPassword, 'newPassword');
+
+      try {
+        const updated = await changePassword(ctx.prisma, caller, currentPassword, newPassword);
+        if (!updated) {
+          throw new GraphQLError('Authentication required', {
+            extensions: { code: 'UNAUTHENTICATED' },
+          });
+        }
+      } catch (error) {
+        if (error instanceof IncorrectPasswordError) {
+          throw new GraphQLError(error.message, {
+            extensions: { code: 'INCORRECT_PASSWORD', field: 'currentPassword' },
+          });
+        }
+
+        throw error;
+      }
+
+      clearRefreshTokenCookie(ctx.res);
       return true;
     },
 
