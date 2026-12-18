@@ -58,6 +58,7 @@ export const userTypeDefs = `#graphql
     me: User
     allStudents: [Student!]!
     myStudents: [Student!]!
+    validateAuthToken(token: String!): Boolean!
   }
 
   extend type Mutation {
