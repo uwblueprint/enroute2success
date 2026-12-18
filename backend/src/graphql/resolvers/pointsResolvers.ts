@@ -1,9 +1,10 @@
 import { GraphQLError } from 'graphql';
 import { Role } from '../../../generated/client';
 import type { PointsTransaction, Student } from '../../../generated/client';
-import { adjustStudentPoints } from '../../services/pointsService';
+import { adjustStudentPoints, listPointsHistory } from '../../services/pointsService';
+import type { PointsHistoryEntry, PointsHistoryFilter } from '../../services/pointsService';
 import { StudentNotFoundError } from '../../services/sessionFeedbackService';
-import { requireRole } from '../../utils/auth';
+import { allRoles, assertManagesStudent, requireRole } from '../../utils/auth';
 import {
   validatePointsAdjustment,
   validatePointsNote,
@@ -23,6 +24,23 @@ type AdjustStudentPointsPayload = {
 };
 
 export const pointsResolvers = {
+  Query: {
+    studentPointsHistory: async (
+      _parent: unknown,
+      args: { studentId: number; filter?: PointsHistoryFilter | null },
+      ctx: GraphQLContext
+    ): Promise<PointsHistoryEntry[]> => {
+      const caller = requireRole(ctx.auth, allRoles);
+      const studentId = validatePositiveInt(args.studentId, 'studentId');
+
+      if (caller.role === Role.STUDENT) {
+        await assertManagesStudent(ctx.prisma, caller.userId, studentId);
+      }
+
+      return listPointsHistory(ctx.prisma, studentId, args.filter ?? 'ALL');
+    },
+  },
+
   Mutation: {
     adjustStudentPoints: async (
       _parent: unknown,
@@ -55,6 +73,10 @@ export const pointsResolvers = {
         throw error;
       }
     },
+  },
+
+  PointsHistoryEntry: {
+    occurredAt: (entry: PointsHistoryEntry) => entry.occurredAt.toISOString(),
   },
 
   PointsTransaction: {
