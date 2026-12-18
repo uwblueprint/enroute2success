@@ -20,6 +20,7 @@ import {
   loginStudent,
   persistActiveStudent,
   requestAccountSetup,
+  resetPassword,
   revokeRefreshToken,
   rotateRefreshToken,
   selectActiveStudent,
@@ -35,6 +36,7 @@ import { allRoles, requireRole } from '../../utils/auth';
 import { hasAuthTokenFormat } from '../../utils/authTokens';
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from '../../utils/refreshTokenCookies';
 import {
+  badUserInput,
   validateEmail,
   validateLoginPassword,
   validatePassword,
@@ -379,6 +381,23 @@ export const userResolvers = {
         }
       } finally {
         clearRefreshTokenCookie(ctx.res);
+      }
+
+      return true;
+    },
+
+    resetPassword: async (
+      _parent: unknown,
+      args: { token: string; newPassword: string },
+      ctx: GraphQLContext
+    ) => {
+      const newPassword = validatePassword(args.newPassword, 'newPassword');
+      const updated =
+        hasAuthTokenFormat(args.token) &&
+        (await resetPassword(ctx.prisma, args.token, newPassword));
+
+      if (!updated) {
+        throw badUserInput('Password reset link is invalid or expired', 'token');
       }
 
       return true;
