@@ -1,6 +1,6 @@
 import type { PointsTransaction } from '../../../generated/client';
 
-export const pointsResolvers = {
+export const pointsTransactionResolvers = {
   PointsTransaction: {
     studentId: (transaction: PointsTransaction) => transaction.membership_id,
     rewardId: (transaction: PointsTransaction) => transaction.reward_id,

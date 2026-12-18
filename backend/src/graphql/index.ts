@@ -3,7 +3,7 @@ import { UUIDResolver } from 'graphql-scalars';
 import type { GraphQLContext } from './context';
 import { adminResolvers } from './resolvers/adminResolvers';
 import { announcementResolvers } from './resolvers/announcementResolvers';
-import { pointsResolvers } from './resolvers/pointsResolvers';
+import { pointsTransactionResolvers } from './resolvers/pointsTransactionResolvers';
 import { rewardResolvers } from './resolvers/rewardResolvers';
 import { sessionFeedbackResolvers } from './resolvers/sessionFeedbackResolvers';
 import { homeworkResolvers } from './resolvers/homeworkResolvers';
@@ -79,7 +79,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     announcementResolvers,
     sessionFeedbackResolvers,
     homeworkResolvers,
-    pointsResolvers,
+    pointsTransactionResolvers,
     rewardResolvers,
     adminResolvers,
   ],
