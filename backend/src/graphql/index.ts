@@ -3,6 +3,7 @@ import { UUIDResolver } from 'graphql-scalars';
 import type { GraphQLContext } from './context';
 import { adminResolvers } from './resolvers/adminResolvers';
 import { announcementResolvers } from './resolvers/announcementResolvers';
+import { pointsResolvers } from './resolvers/pointsResolvers';
 import { rewardResolvers } from './resolvers/rewardResolvers';
 import { sessionFeedbackResolvers } from './resolvers/sessionFeedbackResolvers';
 import { homeworkResolvers } from './resolvers/homeworkResolvers';
@@ -12,6 +13,7 @@ import { adminTypeDefs } from './types/adminTypes';
 import { announcementTypeDefs } from './types/announcementTypes';
 import { fileTypeDefs } from './types/fileTypes';
 import { homeworkTypeDefs } from './types/homeworkTypes';
+import { pointsTypeDefs } from './types/pointsTypes';
 import { rewardTypeDefs } from './types/rewardTypes';
 import { sessionFeedbackTypeDefs } from './types/sessionFeedbackTypes';
 import { sessionTypeDefs } from './types/sessionTypes';
@@ -66,6 +68,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     fileTypeDefs,
     homeworkTypeDefs,
     sessionFeedbackTypeDefs,
+    pointsTypeDefs,
     rewardTypeDefs,
     adminTypeDefs,
   ],
@@ -76,6 +79,7 @@ export const schema = makeExecutableSchema<GraphQLContext>({
     announcementResolvers,
     sessionFeedbackResolvers,
     homeworkResolvers,
+    pointsResolvers,
     rewardResolvers,
     adminResolvers,
   ],
