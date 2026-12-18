@@ -21,9 +21,7 @@ export const rewardTypeDefs = `#graphql
   }
 
   input CreateRewardInput {
-    "At most 100 characters."
     title: String!
-    "At most 1,000 characters. Empty means no description."
     description: String
     cost: Int!
     "A file whose upload has finished."
