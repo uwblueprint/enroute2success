@@ -10,10 +10,8 @@ export const rewardTypeDefs = `#graphql
     imageId: UUID
     "Most times one student can redeem this reward, or null for no limit."
     redemptionLimit: Int
-    "Most times this reward can be redeemed across all students, or null for no limit."
-    stockLimit: Int
-    "How many more can be redeemed across all students, or null if there's no stock limit."
-    stockRemaining: Int
+    "How many are left across all students, or null if stock is unlimited. 0 means sold out."
+    stockQuantity: Int
     "ISO 8601. Archived rewards are hidden from students."
     archivedAt: String
     "ISO 8601"
@@ -29,17 +27,17 @@ export const rewardTypeDefs = `#graphql
     "A file whose upload has finished."
     imageId: UUID
     redemptionLimit: Int
-    stockLimit: Int
+    stockQuantity: Int
   }
 
-  "Leave a field out to keep it. Set description, imageId, redemptionLimit or stockLimit to null to clear it."
+  "Leave a field out to keep it. Set description, imageId, redemptionLimit or stockQuantity to null to clear it."
   input UpdateRewardInput {
     title: String
     description: String
     cost: Int
     imageId: UUID
     redemptionLimit: Int
-    stockLimit: Int
+    stockQuantity: Int
     "True hides the reward from students; false shows it again."
     archived: Boolean
   }
@@ -56,7 +54,7 @@ export const rewardTypeDefs = `#graphql
   }
 
   extend type Mutation {
-    "Spend a student's points on a reward right away. Students and parents can redeem for students they manage; staff can redeem for any student. Fails with INSUFFICIENT_POINTS, REDEMPTION_LIMIT_REACHED or OUT_OF_STOCK, or NOT_FOUND for a missing or archived reward or student."
+    "Spend a student's points on a reward right away. Student accounts only, for the students they manage (a parent account manages its children). Fails with INSUFFICIENT_POINTS, REDEMPTION_LIMIT_REACHED or OUT_OF_STOCK, or NOT_FOUND for a missing or archived reward or student."
     redeemReward(rewardId: UUID!, studentId: Int!): RedeemRewardPayload!
 
     "Admin only."

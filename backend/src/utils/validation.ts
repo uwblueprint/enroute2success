@@ -121,6 +121,18 @@ export function validateOptionalPositiveInt(value: number | null, field: string)
   return value === null ? null : validatePositiveInt(value, field);
 }
 
+export function validateOptionalNonNegativeInt(value: number | null, field: string): number | null {
+  if (value === null) {
+    return null;
+  }
+
+  if (!Number.isInteger(value) || value < 0) {
+    throw badUserInput(`${field} must be a non-negative integer`, field);
+  }
+
+  return value;
+}
+
 export function validateCalendarDay(value: string, field: string): string {
   if (!isValidLocalDate(value)) {
     throw badUserInput(`${field} must be a valid date in YYYY-MM-DD format`, field);

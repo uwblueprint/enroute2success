@@ -4,7 +4,6 @@ import type { PointsTransaction, Reward, Student } from '../../../generated/clie
 import { StudentNotFoundError } from '../../services/sessionFeedbackService';
 import {
   createReward,
-  getStockRemaining,
   InsufficientPointsError,
   listRewards,
   OutOfStockError,
@@ -18,6 +17,7 @@ import type { UpdateRewardInput } from '../../services/rewardService';
 import { allRoles, assertManagesStudent, requireRole } from '../../utils/auth';
 import {
   badUserInput,
+  validateOptionalNonNegativeInt,
   validateOptionalPositiveInt,
   validatePositiveInt,
   validateRewardDescription,
@@ -32,7 +32,7 @@ type CreateRewardArgs = {
     cost: number;
     imageId?: string | null;
     redemptionLimit?: number | null;
-    stockLimit?: number | null;
+    stockQuantity?: number | null;
   };
 };
 
@@ -44,7 +44,7 @@ type UpdateRewardArgs = {
     cost?: number | null;
     imageId?: string | null;
     redemptionLimit?: number | null;
-    stockLimit?: number | null;
+    stockQuantity?: number | null;
     archived?: boolean | null;
   };
 };
@@ -110,12 +110,10 @@ export const rewardResolvers = {
       args: { rewardId: string; studentId: number },
       ctx: GraphQLContext
     ): Promise<RedeemRewardPayload> => {
-      const caller = requireRole(ctx.auth, allRoles);
+      const caller = requireRole(ctx.auth, [Role.STUDENT]);
       const studentId = validatePositiveInt(args.studentId, 'studentId');
 
-      if (caller.role === Role.STUDENT) {
-        await assertManagesStudent(ctx.prisma, caller.userId, studentId);
-      }
+      await assertManagesStudent(ctx.prisma, caller.userId, studentId);
 
       try {
         const transaction = await redeemReward(ctx.prisma, args.rewardId, studentId, caller.userId);
@@ -146,7 +144,10 @@ export const rewardResolvers = {
             input.redemptionLimit ?? null,
             'redemptionLimit'
           ),
-          stockLimit: validateOptionalPositiveInt(input.stockLimit ?? null, 'stockLimit'),
+          stockQuantity: validateOptionalNonNegativeInt(
+            input.stockQuantity ?? null,
+            'stockQuantity'
+          ),
         });
       } catch (error) {
         throw toRewardError(error);
@@ -185,8 +186,8 @@ export const rewardResolvers = {
         );
       }
 
-      if (input.stockLimit !== undefined) {
-        update.stockLimit = validateOptionalPositiveInt(input.stockLimit, 'stockLimit');
+      if (input.stockQuantity !== undefined) {
+        update.stockQuantity = validateOptionalNonNegativeInt(input.stockQuantity, 'stockQuantity');
       }
 
       if (input.archived !== undefined) {
@@ -204,9 +205,7 @@ export const rewardResolvers = {
   Reward: {
     imageId: (reward: Reward) => reward.image_id,
     redemptionLimit: (reward: Reward) => reward.redemption_limit,
-    stockLimit: (reward: Reward) => reward.stock_limit,
-    stockRemaining: (reward: Reward, _args: unknown, ctx: GraphQLContext) =>
-      getStockRemaining(ctx.prisma, reward),
+    stockQuantity: (reward: Reward) => reward.stock_quantity,
     archivedAt: (reward: Reward) => reward.archived_at?.toISOString() ?? null,
     createdAt: (reward: Reward) => reward.created_at.toISOString(),
     updatedAt: (reward: Reward) => reward.updated_at.toISOString(),

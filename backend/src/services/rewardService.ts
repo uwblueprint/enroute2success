@@ -8,7 +8,7 @@ export type CreateRewardInput = {
   cost: number;
   imageId: string | null;
   redemptionLimit: number | null;
-  stockLimit: number | null;
+  stockQuantity: number | null;
 };
 
 // Omitted fields stay as they are. Null clears a nullable field.
@@ -86,7 +86,7 @@ export async function createReward(
       cost: input.cost,
       image_id: input.imageId,
       redemption_limit: input.redemptionLimit,
-      stock_limit: input.stockLimit,
+      stock_quantity: input.stockQuantity,
     },
   });
 }
@@ -112,7 +112,7 @@ export async function updateReward(
     cost: input.cost,
     image_id: input.imageId,
     redemption_limit: input.redemptionLimit,
-    stock_limit: input.stockLimit,
+    stock_quantity: input.stockQuantity,
   };
 
   // Archiving an archived reward keeps its original archived_at.
@@ -123,22 +123,6 @@ export async function updateReward(
   return prisma.reward.update({ where: { id: rewardId }, data });
 }
 
-// Null when the reward has no stock limit.
-export async function getStockRemaining(
-  prisma: PrismaClient,
-  reward: Reward
-): Promise<number | null> {
-  if (reward.stock_limit === null) {
-    return null;
-  }
-
-  const redeemed = await prisma.pointsTransaction.count({
-    where: { reward_id: reward.id, kind: PointsTransactionKind.REDEMPTION },
-  });
-
-  return Math.max(reward.stock_limit - redeemed, 0);
-}
-
 export async function redeemReward(
   prisma: PrismaClient,
   rewardId: string,
@@ -147,10 +131,7 @@ export async function redeemReward(
 ): Promise<PointsTransaction> {
   return prisma.$transaction(
     async (tx) => {
-      // Lock order: student, then reward. Redemptions of the same reward by different students
-      // queue on the reward row, so stock can't be oversold.
       const balance = await lockStudentPoints(tx, studentId);
-      await tx.$queryRaw`SELECT 1 FROM "rewards" WHERE "id" = ${rewardId}::uuid FOR UPDATE`;
       const reward = await tx.reward.findUnique({ where: { id: rewardId } });
 
       if (!reward || reward.archived_at) {
@@ -175,12 +156,13 @@ export async function redeemReward(
         }
       }
 
-      if (reward.stock_limit !== null) {
-        const redeemed = await tx.pointsTransaction.count({
-          where: { reward_id: reward.id, kind: PointsTransactionKind.REDEMPTION },
+      if (reward.stock_quantity !== null) {
+        const taken = await tx.reward.updateMany({
+          where: { id: reward.id, stock_quantity: { gt: 0 } },
+          data: { stock_quantity: { decrement: 1 } },
         });
 
-        if (redeemed >= reward.stock_limit) {
+        if (taken.count === 0) {
           throw new OutOfStockError();
         }
       }

@@ -31,7 +31,7 @@
  *    category.
  *
  * Rewards: replaced on a full seed with five rewards (one archived, one with a per-student limit,
- * one with a stock limit).
+ * one with limited stock).
  *
  * Announcements: wipes existing announcements and inserts one fixture per
  * query bucket (live, upcoming, expired, soft-deleted), created by the seeded
@@ -630,7 +630,7 @@ async function seedRewards(tx: Prisma.TransactionClient): Promise<number> {
         cost: 10,
         redemption_limit: 1,
       },
-      { id: REWARD_IDS.hoodie, title: 'E2S hoodie', cost: 60, stock_limit: 2 },
+      { id: REWARD_IDS.hoodie, title: 'E2S hoodie', cost: 60, stock_quantity: 2 },
       {
         id: REWARD_IDS.lesson,
         title: 'Private golf lesson',

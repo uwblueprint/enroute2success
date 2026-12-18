@@ -835,7 +835,7 @@ query Rewards($includeArchived: Boolean) {
     cost
     imageId
     redemptionLimit
-    stockLimit
+    stockQuantity
     archivedAt
   }
 }
@@ -852,7 +852,7 @@ mutation UpdateReward($id: UUID!, $input: UpdateRewardInput!) {
   updateReward(id: $id, input: $input) {
     title
     cost
-    stockLimit
+    stockQuantity
     archivedAt
   }
 }
@@ -860,18 +860,18 @@ mutation UpdateReward($id: UUID!, $input: UpdateRewardInput!) {
 
 - Any signed-in user sees the four active rewards, cheapest first. With an admin token,
   `includeArchived: true` adds the retired reward; any other role gets `FORBIDDEN`.
-- As admin, create a reward with title `"  Golf cap  "`, cost 25 and `stockLimit` 3. The title is
+- As admin, create a reward with title `"  Golf cap  "`, cost 25 and `stockQuantity` 3. The title is
   trimmed, and an all-whitespace `description` is stored as null.
-- `updateReward` changes only the fields you send. Sending `stockLimit: null` clears it, and
+- `updateReward` changes only the fields you send. Sending `stockQuantity: null` makes stock unlimited, and
   `archived: true` hides the reward from students. Archiving again keeps the original `archivedAt`.
 
-| Request                                                | Expected result                   |
-| ------------------------------------------------------ | --------------------------------- |
-| `createReward` or `updateReward` as coach or student   | `FORBIDDEN`                       |
-| `cost`, `redemptionLimit` or `stockLimit` of 0 or less | `BAD_USER_INPUT`, that field      |
-| Empty `title`, or `title: null` in `updateReward`      | `BAD_USER_INPUT`, field `title`   |
-| `imageId` for a missing file or one still uploading    | `BAD_USER_INPUT`, field `imageId` |
-| `updateReward` with an unknown ID                      | `NOT_FOUND`                       |
+| Request                                                                 | Expected result                   |
+| ----------------------------------------------------------------------- | --------------------------------- |
+| `createReward` or `updateReward` as coach or student                    | `FORBIDDEN`                       |
+| `cost` or `redemptionLimit` of 0 or less, or a negative `stockQuantity` | `BAD_USER_INPUT`, that field      |
+| Empty `title`, or `title: null` in `updateReward`                       | `BAD_USER_INPUT`, field `title`   |
+| `imageId` for a missing file or one still uploading                     | `BAD_USER_INPUT`, field `imageId` |
+| `updateReward` with an unknown ID                                       | `NOT_FOUND`                       |
 
 ### Redeem checks
 
@@ -898,18 +898,18 @@ mutation Redeem($rewardId: UUID!, $studentId: Int!) {
 1. With the multi-parent token, redeem the sticker pack for A (`900001`). Expect a `REDEMPTION` of
    `-5`, created by the parent, and A's points drop from 11 to 6.
 2. Redeem the water bottle for A. It costs 10, so expect `INSUFFICIENT_POINTS`.
-3. `rewards { title stockRemaining }` shows `stockRemaining: 2` for the hoodie and null for the
-   rewards without a stock limit. Redeeming the hoodie twice (with enough points) brings it to 0,
+3. `rewards { title stockQuantity }` shows `stockQuantity: 2` for the hoodie and null for the
+   rewards with unlimited stock. Redeeming the hoodie twice (with enough points) brings it to 0,
    and a third redemption gets `OUT_OF_STOCK`.
 4. Redeeming the water bottle a second time for the same student gets `REDEMPTION_LIMIT_REACHED`.
 
-| Request                                                   | Expected result                  |
-| --------------------------------------------------------- | -------------------------------- |
-| Student or parent redeems for a student they don't manage | `FORBIDDEN`                      |
-| Staff redeem for any existing student                     | Success, created by the staff ID |
-| Archived or unknown reward                                | `NOT_FOUND`                      |
-| Unknown membership ID (staff token)                       | `NOT_FOUND`                      |
-| Balance lower than the cost                               | `INSUFFICIENT_POINTS`            |
+| Request                                                   | Expected result       |
+| --------------------------------------------------------- | --------------------- |
+| Student or parent redeems for a student they don't manage | `FORBIDDEN`           |
+| Staff (coach, volunteer or admin) redeems                 | `FORBIDDEN`           |
+| Archived or unknown reward                                | `NOT_FOUND`           |
+| Unknown membership ID                                     | `FORBIDDEN`           |
+| Balance lower than the cost                               | `INSUFFICIENT_POINTS` |
 
-Redemptions for one student run one at a time, and so do redemptions of one reward, so parallel
-requests can't overspend a balance or oversell stock.
+Redemptions for one student run one at a time, and stock is decremented with a single conditional
+update, so parallel requests can't overspend a balance or oversell stock.
