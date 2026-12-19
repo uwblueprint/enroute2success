@@ -41,6 +41,22 @@ enum Role {
   @@map("role")
 }
 
+enum GolfHandedness {
+  LEFT  @map("left")
+  RIGHT @map("right")
+  BOTH  @map("both")
+
+  @@map("golf_handedness")
+}
+
+enum SkillLevel {
+  BEGINNER     @map("beginner")
+  INTERMEDIATE @map("intermediate")
+  ADVANCED     @map("advanced")
+
+  @@map("skill_level")
+}
+
 model session {
   id                String         @id @default(uuid()) @db.Uuid
   session_series_id String?        @db.Uuid
@@ -122,8 +138,17 @@ model Student {
   allergies      String[] @db.VarChar
   notes          String?  @db.VarChar
   birth_date     DateTime @db.Date
-  created_at     DateTime @default(now()) @db.Timestamp(6)
-  updated_at     DateTime @default(now()) @updatedAt @db.Timestamp(6)
+
+  phone_number                   String?         @db.VarChar
+  emergency_contact_name         String?         @db.VarChar
+  emergency_contact_relationship String?         @db.VarChar
+  emergency_contact_phone_number String?         @db.VarChar
+  golf_handedness                GolfHandedness?
+  golf_skill                     SkillLevel?
+  chess_skill                    SkillLevel?
+
+  created_at DateTime @default(now()) @db.Timestamp(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamp(6)
 
   manager             User?               @relation(fields: [manager_id], references: [id], onDelete: SetNull)
   session_feedback    SessionFeedback[]
