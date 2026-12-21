@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
 import type { HomeworkAssignmentInput, UpdateHomeworkInput } from '../services/homeworkService';
 import type { SessionPointsInput } from '../services/sessionFeedbackService';
-import type { StudentInput } from '../services/userService';
+import type { EmergencyContactInput, StudentInput } from '../services/userService';
 import { currentLocalDate, isValidLocalDate } from './datetime';
 
 const EMAIL_MAX_LENGTH = 254;
@@ -166,6 +166,28 @@ export function validateBirthDate(value: string, field = 'birthDate'): string {
   return day;
 }
 
+export function validateOptionalStudentPhone(value: string | null | undefined): string | null {
+  return value == null ? null : validatePhone(value, 'phoneNumber');
+}
+
+export function validateEmergencyContact(
+  contact: EmergencyContactInput | null | undefined
+): EmergencyContactInput | null {
+  if (contact == null) {
+    return null;
+  }
+
+  return {
+    name: validatePersonName(contact.name, 'emergencyContact.name'),
+    relationship: validateOptionalText(
+      contact.relationship,
+      'emergencyContact.relationship',
+      NAME_MAX_LENGTH
+    ),
+    phoneNumber: validatePhone(contact.phoneNumber, 'emergencyContact.phoneNumber'),
+  };
+}
+
 export function validateStudentInput(input: StudentInput): StudentInput {
   const allergies = (input.allergies ?? []).map((allergy) =>
     validateText(allergy, 'allergies', ALLERGY_MAX_LENGTH)
@@ -178,6 +200,11 @@ export function validateStudentInput(input: StudentInput): StudentInput {
     birthDate: validateBirthDate(input.birthDate),
     allergies: [...new Set(allergies)],
     notes: validateOptionalText(input.notes, 'notes', NOTES_MAX_LENGTH),
+    phoneNumber: validateOptionalStudentPhone(input.phoneNumber),
+    emergencyContact: validateEmergencyContact(input.emergencyContact),
+    golfHandedness: input.golfHandedness ?? null,
+    golfSkill: input.golfSkill ?? null,
+    chessSkill: input.chessSkill ?? null,
   };
 }
 
