@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, Role } from '../../generated/client';
-import type { PrismaClient, StaffUsers, Student, User } from '../../generated/client';
+import type {
+  GolfHandedness,
+  PrismaClient,
+  SkillLevel,
+  StaffUsers,
+  Student,
+  User,
+} from '../../generated/client';
 import { generateAccessToken } from '../utils/accessTokens';
 import {
   generateAccountSetupToken,
@@ -40,6 +47,12 @@ export type LoginInput = {
   password: string;
 };
 
+export type EmergencyContactInput = {
+  name: string;
+  relationship?: string | null;
+  phoneNumber: string;
+};
+
 export type StudentInput = {
   firstName: string;
   lastName: string;
@@ -47,6 +60,11 @@ export type StudentInput = {
   birthDate: string; // YYYY-MM-DD
   allergies?: string[] | null;
   notes?: string | null;
+  phoneNumber?: string | null;
+  emergencyContact?: EmergencyContactInput | null;
+  golfHandedness?: GolfHandedness | null;
+  golfSkill?: SkillLevel | null;
+  chessSkill?: SkillLevel | null;
 };
 
 export type CompleteAccountSetupInput = {
@@ -349,6 +367,13 @@ function toStudentCreateData(input: StudentInput): Prisma.StudentUncheckedCreate
     birth_date: new Date(`${input.birthDate}T00:00:00.000Z`),
     allergies: input.allergies ?? [],
     notes: input.notes ?? null,
+    phone_number: input.phoneNumber ?? null,
+    emergency_contact_name: input.emergencyContact?.name ?? null,
+    emergency_contact_relationship: input.emergencyContact?.relationship ?? null,
+    emergency_contact_phone_number: input.emergencyContact?.phoneNumber ?? null,
+    golf_handedness: input.golfHandedness ?? null,
+    golf_skill: input.golfSkill ?? null,
+    chess_skill: input.chessSkill ?? null,
   };
 }
 

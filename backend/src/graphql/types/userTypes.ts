@@ -57,6 +57,12 @@ export const userTypeDefs = `#graphql
     createdAt: String!
   }
 
+  input EmergencyContactInput {
+    name: String!
+    relationship: String
+    phoneNumber: String!
+  }
+
   input StudentInput {
     firstName: String!
     lastName: String!
@@ -64,6 +70,11 @@ export const userTypeDefs = `#graphql
     birthDate: String!
     allergies: [String!]
     notes: String
+    phoneNumber: String
+    emergencyContact: EmergencyContactInput
+    golfHandedness: GolfHandedness
+    golfSkill: SkillLevel
+    chessSkill: SkillLevel
   }
 
   input LoginInput {
