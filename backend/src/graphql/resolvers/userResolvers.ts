@@ -26,15 +26,17 @@ import {
   rotateRefreshToken,
   selectActiveStudent,
   setUserPassword,
+  updateActiveStudent,
 } from '../../services/userService';
 import type {
   AuthPayload,
   CompleteAccountSetupInput,
   LoginInput,
   StudentInput,
+  UpdateActiveStudentInput,
   UserWithStaff,
 } from '../../services/userService';
-import { requireRole } from '../../utils/auth';
+import { requireManagedActiveStudentId, requireRole } from '../../utils/auth';
 import type { AuthenticatedUser } from '../../utils/auth';
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from '../../utils/refreshTokenCookies';
 import {
@@ -45,6 +47,7 @@ import {
   validatePhone,
   validatePositiveInt,
   validateStudentInput,
+  validateUpdateActiveStudentInput,
 } from '../../utils/validation';
 
 function toLoginError(error: unknown, identifierField: 'email' | 'membershipId'): unknown {
@@ -347,6 +350,25 @@ export const userResolvers = {
       }
 
       return payload;
+    },
+
+    updateActiveStudent: async (
+      _parent: unknown,
+      args: { input: UpdateActiveStudentInput },
+      ctx: GraphQLContext
+    ) => {
+      const membershipId = await requireManagedActiveStudentId(ctx.prisma, ctx.auth);
+      const { userId } = ctx.auth!;
+      const update = validateUpdateActiveStudentInput(args.input);
+      const student = await updateActiveStudent(ctx.prisma, userId, membershipId, update);
+
+      if (!student) {
+        throw new GraphQLError('You do not manage this student', {
+          extensions: { code: 'FORBIDDEN' },
+        });
+      }
+
+      return student;
     },
 
     requestAccountSetup: async (_parent: unknown, args: { email: string }, ctx: GraphQLContext) => {
