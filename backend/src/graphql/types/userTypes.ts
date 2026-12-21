@@ -6,6 +6,24 @@ export const userTypeDefs = `#graphql
     STUDENT
   }
 
+  enum GolfHandedness {
+    LEFT
+    RIGHT
+    BOTH
+  }
+
+  enum SkillLevel {
+    BEGINNER
+    INTERMEDIATE
+    ADVANCED
+  }
+
+  type EmergencyContact {
+    name: String!
+    relationship: String
+    phoneNumber: String!
+  }
+
   type Student {
     membershipId: Int!
     firstName: String!
@@ -15,6 +33,13 @@ export const userTypeDefs = `#graphql
     notes: String
     allergies: [String!]!
     birthDate: String!
+    "Null unless the caller is an admin, a coach, or the managing account."
+    phoneNumber: String
+    "Null when missing, or unless the caller is an admin, a coach, or the managing account."
+    emergencyContact: EmergencyContact
+    golfHandedness: GolfHandedness
+    golfSkill: SkillLevel
+    chessSkill: SkillLevel
   }
 
   type User {
