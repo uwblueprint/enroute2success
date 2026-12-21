@@ -1,5 +1,9 @@
 import { GraphQLError } from 'graphql';
-import { Role as PrismaRole } from '../../../generated/client';
+import {
+  GolfHandedness as PrismaGolfHandedness,
+  Role as PrismaRole,
+  SkillLevel as PrismaSkillLevel,
+} from '../../../generated/client';
 import type { Student } from '../../../generated/client';
 import type { GraphQLContext } from '../context';
 import {
@@ -24,12 +28,14 @@ import {
   setUserPassword,
 } from '../../services/userService';
 import type {
+  AuthPayload,
   CompleteAccountSetupInput,
   LoginInput,
   StudentInput,
   UserWithStaff,
 } from '../../services/userService';
 import { requireRole } from '../../utils/auth';
+import type { AuthenticatedUser } from '../../utils/auth';
 import { clearRefreshTokenCookie, setRefreshTokenCookie } from '../../utils/refreshTokenCookies';
 import {
   validateEmail,
@@ -66,12 +72,52 @@ const loginRetryError = () =>
     extensions: { code: 'UNAUTHENTICATED' },
   });
 
+type Viewer = Pick<AuthenticatedUser, 'userId' | 'role'>;
+
+// Students inside an AuthPayload carry their viewer, because login, refresh, and account setup
+// run before the caller has an access token (ctx.auth is null).
+type StudentParent = Student & { viewer?: Viewer };
+
+function withPayloadViewer(student: Student, { user }: AuthPayload): StudentParent {
+  return {
+    ...student,
+    viewer: { userId: user.id, role: user.staff?.role ?? PrismaRole.STUDENT },
+  };
+}
+
+// Only admins, coaches, and the managing account can read a student's phone and emergency contact.
+function canViewContactDetails(student: StudentParent, ctx: GraphQLContext): boolean {
+  const viewer = student.viewer ?? ctx.auth;
+
+  if (!viewer) {
+    return false;
+  }
+
+  return (
+    viewer.role === PrismaRole.ADMIN ||
+    viewer.role === PrismaRole.COACH ||
+    (viewer.role === PrismaRole.STUDENT && viewer.userId === student.manager_id)
+  );
+}
+
 export const userResolvers = {
   Role: {
     COACH: PrismaRole.COACH,
     VOLUNTEER: PrismaRole.VOLUNTEER,
     ADMIN: PrismaRole.ADMIN,
     STUDENT: PrismaRole.STUDENT,
+  },
+
+  GolfHandedness: {
+    LEFT: PrismaGolfHandedness.LEFT,
+    RIGHT: PrismaGolfHandedness.RIGHT,
+    BOTH: PrismaGolfHandedness.BOTH,
+  },
+
+  SkillLevel: {
+    BEGINNER: PrismaSkillLevel.BEGINNER,
+    INTERMEDIATE: PrismaSkillLevel.INTERMEDIATE,
+    ADVANCED: PrismaSkillLevel.ADVANCED,
   },
 
   User: {
@@ -117,6 +163,33 @@ export const userResolvers = {
     lastName: (student: Student) => student.last_name,
     preferredName: (student: Student) => student.preferred_name,
     birthDate: (student: Student) => student.birth_date.toISOString().slice(0, 10),
+    golfHandedness: (student: Student) => student.golf_handedness,
+    golfSkill: (student: Student) => student.golf_skill,
+    chessSkill: (student: Student) => student.chess_skill,
+
+    phoneNumber: (student: StudentParent, _args: unknown, ctx: GraphQLContext) =>
+      canViewContactDetails(student, ctx) ? student.phone_number : null,
+
+    emergencyContact: (student: StudentParent, _args: unknown, ctx: GraphQLContext) => {
+      const {
+        emergency_contact_name: name,
+        emergency_contact_relationship: relationship,
+        emergency_contact_phone_number: phoneNumber,
+      } = student;
+
+      if (!canViewContactDetails(student, ctx) || name === null || phoneNumber === null) {
+        return null;
+      }
+
+      return { name, relationship, phoneNumber };
+    },
+  },
+
+  AuthPayload: {
+    managedStudents: (payload: AuthPayload) =>
+      payload.managedStudents.map((student) => withPayloadViewer(student, payload)),
+    activeStudent: (payload: AuthPayload) =>
+      payload.activeStudent && withPayloadViewer(payload.activeStudent, payload),
   },
 
   Query: {
