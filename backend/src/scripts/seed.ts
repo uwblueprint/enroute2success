@@ -5,10 +5,10 @@
  * pointing at the local e2s_db database.
  *
  * Run with npm run db:seed for all fixtures or npm run db:seed -- --auth-only for auth fixtures.
- * Add --reset-auth to restore fixture passwords and initial student ownership.
+ * Add --reset-auth to restore fixture passwords, student profiles, and initial student ownership.
  *
  * Auth fixtures: creates missing accounts and Student profiles. Existing
- * passwords, contact details, and student ownership are preserved. Conflicting
+ * passwords, contact details, profiles, and student ownership are preserved. Conflicting
  * fixture identities or roles roll back all auth changes. Fresh development
  * setup tokens are printed only after their transaction commits. --reset-auth
  * clears fixture refresh/setup tokens and removes the completed new-User setup
@@ -38,7 +38,7 @@
  * admin account.
  */
 import 'dotenv/config';
-import { Role } from '../../generated/client';
+import { GolfHandedness, Role, SkillLevel } from '../../generated/client';
 import type { Prisma, session_status, session_type } from '../../generated/client';
 import { syncHomeworkFileRecipients } from '../services/homeworkService';
 import { sumSessionPoints } from '../services/sessionFeedbackService';
@@ -130,11 +130,63 @@ const accounts = [
   },
 ];
 
+const EMPTY_PROFILE = {
+  phone_number: null,
+  emergency_contact_name: null,
+  emergency_contact_relationship: null,
+  emergency_contact_phone_number: null,
+  golf_handedness: null,
+  golf_skill: null,
+  chess_skill: null,
+} satisfies Partial<Prisma.StudentUncheckedCreateInput>;
+
+// No profile number matches the accounts' 0000000000, so checks can tell the phone fields apart.
 const authStudents = [
-  { membershipId: 900001, firstName: 'Dev Sibling One', managerId: MULTI_PARENT_ID },
-  { membershipId: 900002, firstName: 'Dev Sibling Two', managerId: MULTI_PARENT_ID },
-  { membershipId: 900003, firstName: 'Dev Only Child', managerId: SINGLE_PARENT_ID },
-  { membershipId: 900004, firstName: 'Dev Self Managed', managerId: SELF_MANAGED_ID },
+  {
+    membershipId: 900001,
+    firstName: 'Dev Sibling One',
+    managerId: MULTI_PARENT_ID,
+    profile: {
+      phone_number: '0000000011',
+      emergency_contact_name: 'Dev Contact One',
+      emergency_contact_relationship: 'Guardian',
+      emergency_contact_phone_number: '0000000012',
+      golf_handedness: GolfHandedness.LEFT,
+      golf_skill: SkillLevel.BEGINNER,
+      chess_skill: SkillLevel.INTERMEDIATE,
+    },
+  },
+  {
+    membershipId: 900002,
+    firstName: 'Dev Sibling Two',
+    managerId: MULTI_PARENT_ID,
+    profile: {
+      ...EMPTY_PROFILE,
+      phone_number: '0000000021',
+      emergency_contact_name: 'Dev Contact Two',
+      emergency_contact_phone_number: '0000000022',
+      golf_handedness: GolfHandedness.RIGHT,
+      golf_skill: SkillLevel.ADVANCED,
+    },
+  },
+  {
+    membershipId: 900003,
+    firstName: 'Dev Only Child',
+    managerId: SINGLE_PARENT_ID,
+    profile: EMPTY_PROFILE,
+  },
+  {
+    membershipId: 900004,
+    firstName: 'Dev Self Managed',
+    managerId: SELF_MANAGED_ID,
+    profile: {
+      ...EMPTY_PROFILE,
+      phone_number: '0000000041',
+      golf_handedness: GolfHandedness.BOTH,
+      golf_skill: SkillLevel.INTERMEDIATE,
+      chess_skill: SkillLevel.ADVANCED,
+    },
+  },
 ];
 
 // Unclaimed profiles used only by the full seed's ten-student homework roster.
@@ -142,6 +194,7 @@ const homeworkStudents = Array.from({ length: 6 }, (_, index) => ({
   membershipId: 910005 + index,
   firstName: `Dev Homework ${index + 5}`,
   managerId: null,
+  profile: EMPTY_PROFILE,
 }));
 
 // Email-only signup links. Opening a valid one lands on the finish-setup page, where the
@@ -253,14 +306,18 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
         const existing = await tx.student.findUnique({
           where: { membership_id: student.membershipId },
         });
+        // The fields --reset-auth restores.
+        const fixtureData = {
+          manager_id: student.managerId,
+          first_name: student.firstName,
+          last_name: 'Fixture',
+          birth_date: STUDENT_BIRTH_DATE,
+          ...student.profile,
+        };
 
         if (existing) {
-          if (
-            existing.first_name !== student.firstName ||
-            existing.last_name !== 'Fixture' ||
-            existing.birth_date.getTime() !== STUDENT_BIRTH_DATE.getTime() ||
-            existing.notes !== STUDENT_FIXTURE_NOTE
-          ) {
+          // updateActiveStudent can change names and birth dates, but not notes.
+          if (existing.notes !== STUDENT_FIXTURE_NOTE) {
             throw new SeedError(
               `Fixture membership ID ${student.membershipId} belongs to another student; auth seeding was rolled back.`
             );
@@ -269,7 +326,7 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
           if (resetAuth && student.managerId !== null) {
             await tx.student.update({
               where: { membership_id: student.membershipId },
-              data: { manager_id: student.managerId },
+              data: fixtureData,
             });
             resetStudentCount += 1;
           }
@@ -280,11 +337,8 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
         await tx.student.create({
           data: {
             membership_id: student.membershipId,
-            manager_id: student.managerId,
-            first_name: student.firstName,
-            last_name: 'Fixture',
+            ...fixtureData,
             preferred_name: student.membershipId === 900002 ? 'Dev Two' : null,
-            birth_date: STUDENT_BIRTH_DATE,
             allergies: [],
             notes: STUDENT_FIXTURE_NOTE,
           },
@@ -366,11 +420,11 @@ async function seedAuthFixtures(resetAuth: boolean, authOnly: boolean): Promise<
   if (resetAuth) {
     console.log(
       `Reset ${seeded.resetAccountCount} fixture passwords to ${DEV_PASSWORD} and restored ` +
-        `${seeded.resetStudentCount} student assignments. Cleared fixture refresh/setup tokens ` +
+        `${seeded.resetStudentCount} student assignments and profiles. Cleared fixture refresh/setup tokens ` +
         `and removed ${seeded.removedSetupUsers} completed new-User setup accounts.`
     );
   } else {
-    console.log('Existing passwords, contact details, and claims were unchanged.');
+    console.log('Existing passwords, contact details, profiles, and claims were unchanged.');
   }
   console.table(
     accounts.map((account) => ({

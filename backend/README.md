@@ -35,7 +35,7 @@ docker compose exec backend npm run db:seed -- --auth-only --reset-auth
 ```
 
 `--reset-auth` restores all seven seeded account passwords to `DevOnly!12345`, reactivates them,
-clears their refresh sessions, restores the four seeded student assignments, and replaces setup tokens for the three
+clears their refresh sessions, restores the four seeded student assignments and profiles, and replaces setup tokens for the three
 setup fixture emails. It removes the completed `setup.new@e2s.test` signup and its student profiles,
 including any points attached to those profiles. Pair `--reset-auth` with `--auth-only` to keep the
 calendar fixtures, feedback, and points for the four seeded students. The reset rolls back if the
@@ -138,6 +138,15 @@ restores the assignments below.
 Each Student has a synthetic identity marker. If a reserved membership ID belongs to another
 student, the script rolls back all auth fixtures rather than replacing or claiming that profile.
 
+The seed also gives them these profile values. `900003` is the all-null case.
+
+| Membership ID | Phone        | Emergency contact                                | Handedness | Golf           | Chess          |
+| ------------- | ------------ | ------------------------------------------------ | ---------- | -------------- | -------------- |
+| `900001`      | `0000000011` | `Dev Contact One`, `Guardian`, `0000000012`      | `LEFT`     | `BEGINNER`     | `INTERMEDIATE` |
+| `900002`      | `0000000021` | `Dev Contact Two`, no relationship, `0000000022` | `RIGHT`    | `ADVANCED`     | null           |
+| `900003`      | null         | null                                             | null       | null           | null           |
+| `900004`      | `0000000041` | null                                             | `BOTH`     | `INTERMEDIATE` | `ADVANCED`     |
+
 ## Development setup tokens
 
 The seed prints tokens and URLs for **new signup**, **expired setup**, and **already-used setup**.
@@ -157,6 +166,11 @@ matching accounts are left unchanged, including passwords, contact details, and 
 Existing Student profiles and their ownership are preserved. A conflicting account ID, email, role,
 or Student identity rolls back all auth changes before touching sessions. Ordinary seeds skip setup
 cases for emails that already have an account.
+
+Ordinary reruns keep profile edits. The fixture check uses the membership ID and the `notes` marker,
+so edited names and birth dates don't fail it. `--auth-only --reset-auth` restores the fixture names,
+birth dates, and profile fields. Databases seeded before the profile values were added keep null
+profile fields until you run that reset.
 
 After checking the fixture IDs, a full seed replaces homework, session feedback, sessions,
 session series, and announcements in a separate transaction. It adjusts student totals and deletes
@@ -334,13 +348,18 @@ service skips delivery. To exercise completion locally, use the seed's printed t
 Submit the token, account profile, password, and student profile together.
 
 ```graphql
-mutation FinishSetup($token: String!, $newPassword: String!, $student: StudentInput!) {
+mutation FinishSetup(
+  $token: String!
+  $newPassword: String!
+  $phoneNumber: String!
+  $student: StudentInput!
+) {
   completeAccountSetup(
     token: $token
     newPassword: $newPassword
     firstName: "Dev"
     lastName: "SetupParent"
-    phoneNumber: "0000000000"
+    phoneNumber: $phoneNumber
     student: $student
   ) {
     accessToken
@@ -349,6 +368,7 @@ mutation FinishSetup($token: String!, $newPassword: String!, $student: StudentIn
       firstName
       lastName
       email
+      phoneNumber
       role
     }
     managedStudents {
@@ -358,11 +378,44 @@ mutation FinishSetup($token: String!, $newPassword: String!, $student: StudentIn
     activeStudent {
       membershipId
       firstName
+      phoneNumber
+      emergencyContact {
+        name
+        relationship
+        phoneNumber
+      }
+      golfHandedness
+      golfSkill
+      chessSkill
     }
   }
 }
 ```
 
+```json
+{
+  "token": "COPY_NEW_USER_TOKEN_FROM_SEED_OUTPUT",
+  "newPassword": "DevOnly!12345",
+  "phoneNumber": "0000000001",
+  "student": {
+    "firstName": "Dev",
+    "lastName": "Student",
+    "birthDate": "2015-06-07",
+    "phoneNumber": "0000000002",
+    "emergencyContact": {
+      "name": "Dev Contact",
+      "relationship": "Guardian",
+      "phoneNumber": "0000000003"
+    },
+    "golfHandedness": "RIGHT",
+    "golfSkill": "BEGINNER",
+    "chessSkill": "ADVANCED"
+  }
+}
+```
+
+The top-level `phoneNumber` is stored on the account (`User`), `student.phoneNumber` on the
+`Student`, and `emergencyContact.phoneNumber` in that student's emergency contact columns.
 Use the printed setup token in the variables above. Success sets the refresh cookie and returns a
 token for the newly created student. Try the printed expired and used tokens with the same valid
 inputs to verify rejection.
@@ -374,7 +427,13 @@ Use a student or parent token to create an additional profile.
 ```graphql
 mutation {
   createManagedStudent(
-    student: { firstName: "Dev", lastName: "Sibling", birthDate: "2017-06-07" }
+    student: {
+      firstName: "Dev"
+      lastName: "Sibling"
+      birthDate: "2017-06-07"
+      phoneNumber: "0000000004"
+      golfSkill: BEGINNER
+    }
   ) {
     accessToken
     managedStudents {
@@ -384,14 +443,102 @@ mutation {
     activeStudent {
       membershipId
       firstName
+      phoneNumber
+      golfSkill
+      chessSkill
     }
   }
 }
 ```
 
+The phone number, emergency contact, handedness, and skill levels are optional. Omitted ones are
+stored as `null`, like `chessSkill` here.
+
 The response lists all managed profiles and selects the new student. Use the returned token for
 requests as the newly selected student. Send the refresh cookie if you also want to verify that
 refresh restores the newly selected profile.
+
+## Student profile
+
+Read profiles with `myStudents`, and the login email with `me`:
+
+```graphql
+query StudentProfiles {
+  me {
+    email
+  }
+  myStudents {
+    membershipId
+    firstName
+    lastName
+    birthDate
+    phoneNumber
+    emergencyContact {
+      name
+      relationship
+      phoneNumber
+    }
+    golfHandedness
+    golfSkill
+    chessSkill
+  }
+}
+```
+
+Only the managing account, admins, and coaches can read `phoneNumber` and `emergencyContact`. Any
+other caller who can reach a `Student` gets `null` for both, with no error, as if they weren't set.
+`allStudents` returns `FORBIDDEN` for volunteers and student accounts.
+
+`updateActiveStudent` edits the access token's active student and changes only the fields you send:
+
+```graphql
+mutation UpdateProfile($input: UpdateActiveStudentInput!) {
+  updateActiveStudent(input: $input) {
+    membershipId
+    phoneNumber
+    emergencyContact {
+      name
+      relationship
+      phoneNumber
+    }
+    golfSkill
+    chessSkill
+  }
+}
+```
+
+| Change                   | Variables                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| Change two fields        | `{ "input": { "phoneNumber": "0000000051", "golfSkill": "ADVANCED" } }`                           |
+| Replace the full contact | `{ "input": { "emergencyContact": { "name": "Dev New Contact", "phoneNumber": "0000000052" } } }` |
+| Clear the contact        | `{ "input": { "emergencyContact": null } }`                                                       |
+| Clear one skill          | `{ "input": { "chessSkill": null } }`                                                             |
+
+A replacement contact without a `relationship` clears the old one. Names and birth dates can't be
+null or blank. Before editing another child, a parent must call `selectActiveStudent` and use the
+access token it returns. The old token still edits the previous child.
+
+### Manual student profile checks
+
+Start from `--auth-only --reset-auth`, and run it again to undo the edits. Email login as
+`parent.multi@e2s.test` has no active student, so call `selectActiveStudent` first.
+
+| Check                 | Steps and expected result                                                                                                                                                                                                                                                              |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Partial update        | As multi-parent with `900001` active, change `phoneNumber` and `golfSkill`. `myStudents` shows both changes. `900001`'s `chessSkill`, all of `900002`, and `me { phoneNumber }` (`0000000000`) stay the same.                                                                          |
+| Switch students       | Call `selectActiveStudent` with `900002` and use the returned token. The next edit changes only `900002`.                                                                                                                                                                              |
+| Names and birth date  | As `student@e2s.test`, change `firstName`, `lastName`, and `birthDate`. Log in again: `900004` returns the same date, and `me` still returns the original account name, phone, and email.                                                                                              |
+| Enum options          | Save and read back `LEFT`, `RIGHT`, and `BOTH`, then each skill level for golf and chess. Set `chessSkill` to `null`: `golfSkill` stays.                                                                                                                                               |
+| Emergency contact     | Save a contact with and without `relationship`. Leaving out `name` or `phoneNumber`, or sending either one blank, is rejected. Send `emergencyContact: null`: the next `myStudents` returns `null`.                                                                                    |
+| Migration             | Apply the migrations to a database seeded before `20261221201402_add_student_profile_details`. Students keep their data and every new field is `null`, although the accounts have phone numbers. Without such a database, check `900003` as `parent.single@e2s.test`.                  |
+| Setup with all fields | Run `FinishSetup` with the variables above and the new-signup token. `user { phoneNumber }`, the student, and the contact each return their own number, and `activeStudent` has the chosen handedness and skills.                                                                      |
+| Add a second student  | As the new account, run `createManagedStudent` with different details. The new student is active, and `myStudents` shows each student's own details.                                                                                                                                   |
+| Omitted fields        | Run both creation flows with only the required student fields (reset first to reuse the signup email). The new fields return `null`.                                                                                                                                                   |
+| Failed creation       | Send a 3-character student phone, then a contact without a phone number, through both flows. Neither creates a student. The setup token still works afterwards, and `refreshAccessToken` still returns the previous active student.                                                    |
+| Invalid updates       | `{}`, a blank name, a 3-character phone, `2015-02-30`, and a future birth date each return `BAD_USER_INPUT`. Send a valid `golfSkill` with a blank `firstName`: `golfSkill` doesn't change.                                                                                            |
+| Unsupported input     | `golfSkill: EXPERT`, or `membershipId`, `managerId`, `email`, or `points` in the input, is rejected with HTTP 400: `GRAPHQL_VALIDATION_FAILED` when written inline, `BAD_USER_INPUT` when sent in variables.                                                                           |
+| Update permissions    | `updateActiveStudent` returns `UNAUTHENTICATED` without a token, and `FORBIDDEN` for staff and for `nonstaff@e2s.test` (no active student). Keep a token for `900002`, set that student's `manager_id` to null in local PostgreSQL, then update: also `FORBIDDEN`. No student changes. |
+| Staff reads           | As admin and coach, `allStudents` returns phone numbers and contacts, with `900003` all null. Volunteer and student tokens get `FORBIDDEN`.                                                                                                                                            |
 
 ## Feedback fixtures
 
