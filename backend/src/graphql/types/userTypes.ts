@@ -77,6 +77,17 @@ export const userTypeDefs = `#graphql
     chessSkill: SkillLevel
   }
 
+  input UpdateActiveStudentInput {
+    firstName: String
+    lastName: String
+    birthDate: String
+    phoneNumber: String
+    emergencyContact: EmergencyContactInput
+    golfHandedness: GolfHandedness
+    golfSkill: SkillLevel
+    chessSkill: SkillLevel
+  }
+
   input LoginInput {
     email: String
     membershipId: Int
@@ -107,6 +118,8 @@ export const userTypeDefs = `#graphql
     selectActiveStudent(membershipId: Int!): AuthPayload!
 
     createManagedStudent(student: StudentInput!): AuthPayload!
+
+    updateActiveStudent(input: UpdateActiveStudentInput!): Student!
 
     requestAccountSetup(email: String!): Boolean!
 

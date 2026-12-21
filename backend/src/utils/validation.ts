@@ -1,7 +1,12 @@
 import { GraphQLError } from 'graphql';
 import type { HomeworkAssignmentInput, UpdateHomeworkInput } from '../services/homeworkService';
 import type { SessionPointsInput } from '../services/sessionFeedbackService';
-import type { EmergencyContactInput, StudentInput } from '../services/userService';
+import type {
+  EmergencyContactInput,
+  StudentInput,
+  StudentUpdate,
+  UpdateActiveStudentInput,
+} from '../services/userService';
 import { currentLocalDate, isValidLocalDate } from './datetime';
 
 const EMAIL_MAX_LENGTH = 254;
@@ -206,6 +211,56 @@ export function validateStudentInput(input: StudentInput): StudentInput {
     golfSkill: input.golfSkill ?? null,
     chessSkill: input.chessSkill ?? null,
   };
+}
+
+function rejectNull(value: string | null, field: string): string {
+  if (value === null) {
+    throw badUserInput(`${field} cannot be null`, field);
+  }
+
+  return value;
+}
+
+export function validateUpdateActiveStudentInput(input: UpdateActiveStudentInput): StudentUpdate {
+  if (Object.values(input).every((value) => value === undefined)) {
+    throw badUserInput('Provide at least one field to update', 'input');
+  }
+
+  const update: StudentUpdate = {};
+
+  if (input.firstName !== undefined) {
+    update.firstName = validatePersonName(rejectNull(input.firstName, 'firstName'), 'firstName');
+  }
+
+  if (input.lastName !== undefined) {
+    update.lastName = validatePersonName(rejectNull(input.lastName, 'lastName'), 'lastName');
+  }
+
+  if (input.birthDate !== undefined) {
+    update.birthDate = validateBirthDate(rejectNull(input.birthDate, 'birthDate'));
+  }
+
+  if (input.phoneNumber !== undefined) {
+    update.phoneNumber = validateOptionalStudentPhone(input.phoneNumber);
+  }
+
+  if (input.emergencyContact !== undefined) {
+    update.emergencyContact = validateEmergencyContact(input.emergencyContact);
+  }
+
+  if (input.golfHandedness !== undefined) {
+    update.golfHandedness = input.golfHandedness;
+  }
+
+  if (input.golfSkill !== undefined) {
+    update.golfSkill = input.golfSkill;
+  }
+
+  if (input.chessSkill !== undefined) {
+    update.chessSkill = input.chessSkill;
+  }
+
+  return update;
 }
 
 export function validatePersonName(value: string, field: string): string {

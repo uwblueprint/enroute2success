@@ -67,6 +67,26 @@ export type StudentInput = {
   chessSkill?: SkillLevel | null;
 };
 
+// A validated partial update: an omitted field stays unchanged, null clears it.
+export type StudentUpdate = Partial<
+  Pick<
+    StudentInput,
+    | 'firstName'
+    | 'lastName'
+    | 'birthDate'
+    | 'phoneNumber'
+    | 'emergencyContact'
+    | 'golfHandedness'
+    | 'golfSkill'
+    | 'chessSkill'
+  >
+>;
+
+// GraphQL lets callers send null for any field, including the ones that can't be cleared.
+export type UpdateActiveStudentInput = {
+  [Field in keyof StudentUpdate]: StudentUpdate[Field] | null;
+};
+
 export type CompleteAccountSetupInput = {
   token: string;
   newPassword: string;
@@ -520,6 +540,53 @@ export async function createManagedStudent(
       });
 
       return createAuthPayload(user, students, student.membership_id);
+    },
+    { isolationLevel: 'ReadCommitted' }
+  );
+}
+
+function toStudentUpdateData(update: StudentUpdate): Prisma.StudentUncheckedUpdateManyInput {
+  const { birthDate, emergencyContact } = update;
+  const data: Prisma.StudentUncheckedUpdateManyInput = {
+    first_name: update.firstName,
+    last_name: update.lastName,
+    phone_number: update.phoneNumber,
+    golf_handedness: update.golfHandedness,
+    golf_skill: update.golfSkill,
+    chess_skill: update.chessSkill,
+  };
+
+  if (birthDate !== undefined) {
+    data.birth_date = new Date(`${birthDate}T00:00:00.000Z`);
+  }
+
+  if (emergencyContact !== undefined) {
+    data.emergency_contact_name = emergencyContact?.name ?? null;
+    data.emergency_contact_relationship = emergencyContact?.relationship ?? null;
+    data.emergency_contact_phone_number = emergencyContact?.phoneNumber ?? null;
+  }
+
+  return data;
+}
+
+export async function updateActiveStudent(
+  prisma: PrismaClient,
+  userId: string,
+  membershipId: number,
+  update: StudentUpdate
+): Promise<Student | null> {
+  const where = { membership_id: membershipId, manager_id: userId };
+  const data = toStudentUpdateData(update);
+
+  return prisma.$transaction(
+    async (tx) => {
+      const updated = await tx.student.updateMany({ where, data });
+
+      if (updated.count === 0) {
+        return null;
+      }
+
+      return tx.student.findFirst({ where });
     },
     { isolationLevel: 'ReadCommitted' }
   );
